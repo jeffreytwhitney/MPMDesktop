@@ -1,0 +1,101 @@
+import pytest
+from sqlalchemy import create_engine
+
+from data.base import NameOption
+from data.departments import DepartmentList
+from data.service_statuses import ServiceStatusList
+from data.sites import SiteList
+from data.task_statuses import TaskStatusList
+from data.task_types import TaskTypeList
+from data.user_types import UserTypeList
+from data.users import UserList
+
+
+@pytest.fixture
+def engine():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS dbo")
+        for table, columns in (
+            ("tblDepartment", '"ID" INTEGER, "DepartmentName" TEXT'),
+            ("tblServiceStatus", '"ID" INTEGER, "ServiceStatus" TEXT, "IsActive" INTEGER'),
+            ("tblTaskType", '"ID" INTEGER, "TaskType" TEXT, "IsActive" INTEGER'),
+            ("tblUserType", '"ID" INTEGER, "UserType" TEXT'),
+            ("tblStatus", '"ID" INTEGER, "Status" TEXT'),
+            ("tblSite", '"ID" INTEGER, "SiteName" TEXT'),
+            ("tblUser", '"ID" INTEGER, "DisplayName" TEXT, "UserTypeID" INTEGER, '
+                        '"IsActive" INTEGER, "DepartmentID" INTEGER'),
+        ):
+            connection.exec_driver_sql(f'CREATE TABLE dbo."{table}" ({columns})')
+        for table, rows in (
+            ("tblDepartment", [(4, "Weld"), (2, "Assembly"), (1, "Assembly"), (3, None)]),
+            ("tblServiceStatus", [(1, "Open", 1), (2, "Closed", 0), (3, "Open", 1)]),
+            ("tblTaskType", [(1, "Program", 1), (2, "Calibration", 0), (3, "Test", None)]),
+            ("tblUserType", [(1, "Programmer"), (2, "Engineer")]),
+            ("tblStatus", [(1, "Waiting"), (2, "Active")]),
+            ("tblSite", [(1, "West"), (2, "East")]),
+            ("tblUser", [
+                (1, "Zulu, Amy", 1, 1, 10),
+                (2, "Alpha, Bea", 2, 1, 10),
+                (3, "Hidden, Cal", 1, 0, 10),
+                (4, "Quality, Dee", 3, 1, 10),
+                (5, "Quality, Dee", 3, 1, 10),
+                (6, "Other, Eve", 3, 1, 20),
+                (7, "Lead, Fay", 5, 1, 10),
+                (8, "Maker, Gil", 4, 1, 10),
+                (9, "Inactive, Hal", 4, 0, 10),
+                (10, "Unknown, Ian", 3, None, 10),
+                (11, None, 3, 1, 10),
+            ]),
+        ):
+            placeholders = ", ".join("?" for _ in rows[0])
+            connection.exec_driver_sql(f'INSERT INTO dbo."{table}" VALUES ({placeholders})', rows)
+    yield engine
+    engine.dispose()
+
+
+def test_all_lookup_lists_return_only_sorted_ids_and_names(engine):
+    assert DepartmentList(engine).get_all_departments() == [
+        NameOption(3, None), NameOption(1, "Assembly"), NameOption(2, "Assembly"), NameOption(4, "Weld")
+    ]
+    assert UserTypeList(engine).get_all_user_types() == [(2, "Engineer"), (1, "Programmer")]
+    assert TaskStatusList(engine).get_all_task_statuses() == [(2, "Active"), (1, "Waiting")]
+    assert SiteList(engine).get_all_sites() == [(2, "East"), (1, "West")]
+    assert not hasattr(DepartmentList(engine), "get_active_departments")
+
+
+def test_active_service_statuses_and_task_types_exclude_inactive_and_null(engine):
+    statuses = ServiceStatusList(engine)
+    assert statuses.get_all_service_statuses() == [(2, "Closed"), (1, "Open"), (3, "Open")]
+    assert statuses.get_active_service_statuses() == [(1, "Open"), (3, "Open")]
+    types = TaskTypeList(engine)
+    assert types.get_all_task_types() == [(2, "Calibration"), (1, "Program"), (3, "Test")]
+    assert types.get_active_task_types() == [(1, "Program")]
+
+
+def test_active_metrology_users_and_programmers_are_sorted_and_role_filtered(engine):
+    users = UserList(engine)
+    assert users.get_active_metrology_users() == [(2, "Alpha, Bea"), (1, "Zulu, Amy")]
+    assert users.get_active_metrology_programmers() == [(1, "Zulu, Amy")]
+
+
+def test_department_user_lookups_use_type_active_and_department(engine):
+    users = UserList(engine)
+    assert users.get_active_quality_engineers_by_department(10) == [
+        (11, None), (4, "Quality, Dee"), (5, "Quality, Dee")
+    ]
+    assert users.get_active_quality_engineers_by_department(20) == [(6, "Other, Eve")]
+    assert users.get_active_quality_engineers_by_department(30) == []
+    assert users.get_active_cell_leads_by_department(10) == [(7, "Lead, Fay")]
+    assert users.get_active_manufacturing_engineers_by_department(10) == [(8, "Maker, Gil")]
+
+
+@pytest.mark.parametrize("department_id", [None, 0, -1, True])
+@pytest.mark.parametrize("method", [
+    "get_active_quality_engineers_by_department",
+    "get_active_cell_leads_by_department",
+    "get_active_manufacturing_engineers_by_department",
+])
+def test_department_user_lookups_reject_invalid_department(engine, method, department_id):
+    with pytest.raises(ValueError, match="Department ID"):
+        getattr(UserList(engine), method)(department_id)

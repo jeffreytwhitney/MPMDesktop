@@ -1,0 +1,2 @@
+"""Individual MPMDesktop page modules."""
+

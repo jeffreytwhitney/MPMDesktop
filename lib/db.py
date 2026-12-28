@@ -1,16 +1,31 @@
 import base64
 import binascii
 import os
+from pathlib import Path
 from typing import List, Dict, Any
 
 import pymssql
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
-import sys
-from pathlib import Path
+from lib.utilities import get_app_directory, get_bundle_directory
 
-_APP_DIR = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
-load_dotenv(_APP_DIR / '.env')
+_DB_SETTINGS = frozenset({
+    "MPMD_DB_SERVER", "MPMD_DB_USER", "MPMD_DB_PASSWORD", "MPMD_DB_NAME", "SDR_DB_SERVER",
+})
+
+
+def _load_configuration(app_dir: Path, bundle_dir: Path) -> None:
+    # Process environment wins, followed by local overrides and bundled defaults.
+    if not _DB_SETTINGS.issubset(os.environ):
+        for path in dict.fromkeys((app_dir / "db.env", bundle_dir / "db.env")):
+            for name, value in dotenv_values(path, interpolate=False).items():
+                if name in _DB_SETTINGS and value is not None:
+                    os.environ.setdefault(name, value)
+    # Also supports database settings left in older .env files.
+    load_dotenv(app_dir / ".env")
+
+
+_load_configuration(get_app_directory(), get_bundle_directory())
 
 
 def _decode_db_setting(name: str) -> str:
@@ -62,9 +77,10 @@ class DatabaseConnection:
         self.cursor.execute(sql, params)
         return self.cursor.fetchall()
 
-    def fetch_scalar(self, sql: str) -> Any:
-        self.cursor.execute(sql)
-        return self.cursor.fetchone()[0]
+    def fetch_scalar(self, sql: str, params: tuple[Any, ...] | None = None) -> Any:
+        self.cursor.execute(sql, params)
+        row = self.cursor.fetchone()
+        return row[0] if row else None
 
     def execute_statement(self, sql: str, params: tuple[Any, ...] | None = None) -> None:
         self.cursor.execute(sql, params)

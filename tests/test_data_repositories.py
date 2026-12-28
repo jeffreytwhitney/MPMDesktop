@@ -1,0 +1,216 @@
+from unittest.mock import MagicMock, Mock
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.dialects import mssql
+
+from data import database, repositories, schema
+from data.service_tickets import ServiceTicketList
+from data.users import UserList
+from lib.db import DatabaseConnection
+
+
+def fake_engine():
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    transaction = engine.begin.return_value.__enter__.return_value
+    return engine, connection, transaction
+
+
+def compile_sql(statement):
+    dialect = mssql.dialect()
+    dialect._supports_offset_fetch = True
+    return statement.compile(dialect=dialect, compile_kwargs={"render_postcompile": True})
+
+
+def test_repository_queries_are_parameterized_and_validate_fields():
+    engine, connection, _ = fake_engine()
+    connection.execute.return_value.mappings.return_value = [{"ID": 3, "TaskName": "O'Reilly"}]
+    result = UserList(engine).list(FName="O'Reilly", UserTypeID=5)
+    assert result == [{"ID": 3, "TaskName": "O'Reilly"}]
+    compiled = compile_sql(connection.execute.call_args.args[0])
+    assert "O'Reilly" not in str(compiled)
+    assert set(compiled.params.values()) == {"O'Reilly", 5}
+    assert "dbo.[tblUser]" in str(compiled)
+    with pytest.raises(ValueError, match="Unknown"):
+        UserList(engine).list(**{"ID; DROP TABLE tblUser": 1})
+    assert connection.execute.call_count == 1
+
+
+def test_get_returns_none_for_missing_record():
+    engine, connection, _ = fake_engine()
+    connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
+    assert repositories.Tasks(engine).get(10) is None
+
+
+def test_paginated_user_query_compiles_for_sql_server():
+    engine, connection, _ = fake_engine()
+    count = Mock()
+    count.scalar_one.return_value = 10
+    rows = Mock()
+    rows.mappings.return_value = []
+    connection.execute.side_effect = [count, rows]
+    UserList(engine).page(page=2, page_size=3, sort_by="LName", UserTypeID=1)
+    count_query = compile_sql(connection.execute.call_args_list[0].args[0])
+    page_query = compile_sql(connection.execute.call_args_list[1].args[0])
+    assert 1 in count_query.params.values()
+    assert "[UserTypeID]" in str(page_query)
+    assert "[LName] ASC" in str(page_query) and "[ID] ASC" in str(page_query)
+    assert "OFFSET" in str(page_query) and 3 in page_query.params.values()
+
+
+@pytest.mark.parametrize("repository_type", [
+    repositories.Departments, repositories.ProgrammingTickets, repositories.Sites,
+    repositories.Tasks, repositories.TaskNotes, repositories.TaskTimeEntries,
+    repositories.TaskTypes, repositories.Users, repositories.ServiceTickets,
+    repositories.ServiceTicketNotes, repositories.ServiceTypes,
+])
+def test_writes_use_the_named_procedure_and_bound_parameters(repository_type):
+    engine, _, connection = fake_engine()
+    connection.execute.return_value.scalar_one.return_value = 23
+    repository = repository_type(engine)
+    for action, spec in (("add", repository.add_procedure), ("update", repository.update_procedure)):
+        if spec is None:
+            continue
+        values = {name: "value' OR 1=1 --" for name in spec.parameters}
+        result = getattr(repository, action)(**values)
+        statement, parameters = connection.execute.call_args.args
+        sql = str(statement)
+        assert f"EXEC [dbo].[{spec.name}]" in sql
+        assert "value' OR 1=1 --" not in sql
+        assert parameters == values
+        assert all(f"@{name} = :{name}" in sql for name in spec.parameters)
+        assert ("@ID = @output_id OUTPUT" in sql) == spec.output_id
+        assert result == (23 if action == "add" and spec.returns_id else None)
+    assert engine.begin.call_count >= 1
+
+
+def test_bad_procedure_arguments_and_unsupported_writes_fail_before_connecting():
+    engine, _, _ = fake_engine()
+    with pytest.raises(TypeError, match="missing parameters"):
+        repositories.Tasks(engine).add(task_name="Example")
+    with pytest.raises(NotImplementedError):
+        repositories.TaskNotes(engine).update(ID=1)
+    with pytest.raises(NotImplementedError):
+        repositories.ServiceStatuses(engine).add(ServiceStatus="Open")
+    engine.begin.assert_not_called()
+
+
+def test_write_errors_propagate_and_leave_transaction_context():
+    engine, _, connection = fake_engine()
+    connection.execute.side_effect = RuntimeError("procedure failed")
+    with pytest.raises(RuntimeError, match="procedure failed"):
+        repositories.ServiceTypes(engine).add(ticket_type="Example")
+    exit_args = engine.begin.return_value.__exit__.call_args.args
+    assert exit_args[0] is RuntimeError
+
+
+def test_null_identity_rolls_back():
+    engine, _, connection = fake_engine()
+    connection.execute.return_value.scalar_one.return_value = None
+    with pytest.raises(ValueError, match="did not return"):
+        repositories.ServiceTypes(engine).add(ticket_type="Example")
+    assert engine.begin.return_value.__exit__.call_args.args[0] is ValueError
+
+
+def test_service_ticket_page_filters_sorting_and_clamping():
+    engine, connection, _ = fake_engine()
+    count = Mock()
+    count.scalar_one.return_value = 26
+    rows = Mock()
+    rows.mappings.return_value = [{"TicketName": "Ticket"}]
+    connection.execute.side_effect = [count, rows]
+    result = ServiceTicketList(engine).page(
+        site_id=7, show_completed=False, ticket_number="12%_[\\",
+        ticket_name="O'Reilly", sort_column=2, descending=False, page=8, page_size=25,
+    )
+    assert (result.total_rows, result.page, result.total_pages) == (26, 2, 2)
+    assert result.records == [{"TicketName": "Ticket"}]
+    count_sql = compile_sql(connection.execute.call_args_list[0].args[0])
+    page_sql = compile_sql(connection.execute.call_args_list[1].args[0])
+    assert "dbo.[qryServiceTicketList]" in str(count_sql)
+    assert "COLLATE Latin1_General_100_CI_AS" in str(count_sql)
+    assert str(count_sql).count(" LIKE ") == 2
+    assert "%12\\%\\_\\[\\\\%" in count_sql.params.values()
+    assert "%O'Reilly%" in count_sql.params.values()
+    assert "O'Reilly" not in str(count_sql)
+    assert "coalesce(nullif(" in str(page_sql).lower()
+    assert "OFFSET" in str(page_sql) and "FETCH FIRST" in str(page_sql)
+    assert 25 in page_sql.params.values()
+
+
+@pytest.mark.parametrize("column", range(12))
+def test_service_ticket_all_sort_columns_compile(column):
+    engine, connection, _ = fake_engine()
+    count = Mock()
+    count.scalar_one.return_value = 1
+    rows = Mock()
+    rows.mappings.return_value = []
+    connection.execute.side_effect = [count, rows]
+    ServiceTicketList(engine).page(
+        site_id=1, show_completed=True, ticket_number="", ticket_name="",
+        sort_column=column, descending=True, page=1, page_size=25,
+    )
+    statement = compile_sql(connection.execute.call_args.args[0])
+    assert " DESC" in str(statement)
+    assert "[ID] DESC" in str(statement)
+    assert 5 in statement.params.values() and 6 in statement.params.values()
+
+
+def test_service_ticket_page_executes_and_preserves_filters():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS dbo")
+        connection.connection.driver_connection.create_collation(
+            "Latin1_General_100_CI_AS",
+            lambda left, right: (left.casefold() > right.casefold()) - (left.casefold() < right.casefold()),
+        )
+        columns = ", ".join(
+            f'"{column.name}" ' + ("INTEGER" if column.name in {"ID", "SiteID", "StatusID"} else "TEXT")
+            for column in schema.service_ticket_list.columns
+        )
+        connection.exec_driver_sql(f'CREATE TABLE dbo."qryServiceTicketList" ({columns})')
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."qryServiceTicketList" '
+            '("ID", "SiteID", "StatusID", "TicketNumber", "TicketName") VALUES (?, ?, ?, ?, ?)',
+            [(1, 7, 1, "1", "100% complete"), (2, 7, 2, "2", "normal"),
+             (3, 7, 5, "3", "100% complete"), (4, 8, 1, "4", "100% complete")],
+        )
+    tickets = ServiceTicketList(engine)
+    options = dict(site_id=7, show_completed=False, ticket_number="", ticket_name="",
+                   sort_column=0, descending=True, page=1, page_size=1)
+    first = tickets.page(**options)
+    assert first.total_rows == 2 and first.total_pages == 2
+    assert first.records[0]["TicketNumber"] == "2"
+    options.update(page=99, ticket_name="%")
+    filtered = tickets.page(**options)
+    assert filtered.page == 1 and filtered.total_rows == 1
+    assert filtered.records[0]["TicketNumber"] == "1"
+    options.update(show_completed=True)
+    completed = tickets.page(**options)
+    assert completed.total_rows == 1 and completed.records[0]["TicketNumber"] == "3"
+    engine.dispose()
+
+
+def test_engine_uses_new_settings_and_disposes_previous_engine(monkeypatch):
+    created = []
+
+    def create(url, **kwargs):
+        engine = Mock()
+        created.append((url, engine, kwargs))
+        return engine
+
+    monkeypatch.setattr(database, "_engine", None)
+    monkeypatch.setattr(database, "_settings", None)
+    monkeypatch.setattr(database, "create_engine", create)
+    for name, value in {
+        "DB_SERVER": "server", "DB_NAME": "db", "DB_USER": "user", "DB_PASSWORD": "p@ss",
+    }.items():
+        monkeypatch.setattr(DatabaseConnection, name, value)
+    first = database.get_engine()
+    assert database.get_engine() is first
+    assert created[0][0].password == "p@ss"
+    monkeypatch.setattr(DatabaseConnection, "DB_NAME", "other")
+    assert database.get_engine() is not first
+    first.dispose.assert_called_once_with()
+    assert created[-1][0].database == "other"

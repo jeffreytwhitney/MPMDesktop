@@ -1,0 +1,152 @@
+import logging
+
+from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.pages.preventative_maintenance import PreventativeMaintenancePage
+from app.pages.purchase_orders import PurchaseOrdersPage
+from app.pages.service_tickets import ServiceTicketsPage
+from app.pages.tasks import TasksPage
+from app.pages.tickets import TicketsPage
+from app.settings_dialog import SettingsDialog
+from app.theme import ThemeController
+from data.users import get_current_user, get_user_type_by_id
+from data.sites import Sites
+from lib.utilities import get_site_id, set_site_id
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.logger = logging.getLogger("MPMDesktop.MainWindow")
+        self.theme = ThemeController(QApplication.instance())
+
+        self.setWindowTitle("MPMDesktop")
+        self.resize(1100, 700)
+        self.setMinimumSize(800, 500)
+
+        container = QWidget()
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(8, 8, 8, 8)
+        container_layout.setSpacing(6)
+
+        site_layout = QHBoxLayout()
+        site_layout.addWidget(QLabel("Site:"))
+        self.site_combo = QComboBox()
+        self.site_combo.setMinimumWidth(140)
+        self.site_combo.setMaximumWidth(160)
+        site_layout.addWidget(self.site_combo)
+        site_layout.addStretch()
+        self.user_details_label = QLabel("Unknown, Unknown")
+        self.user_details_label.setTextFormat(Qt.TextFormat.PlainText)
+        site_layout.addWidget(self.user_details_label)
+        container_layout.addLayout(site_layout)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabPosition(QTabWidget.TabPosition.North)
+        self.tabs.setMovable(False)
+
+        self.service_tickets_page = ServiceTicketsPage()
+        self.service_tickets_page.theme_requested.connect(self._toggle_theme)
+        self.service_tickets_page.settings_requested.connect(self._open_settings)
+        self.tabs.addTab(self.service_tickets_page, "Service Tickets")
+        self.tabs.addTab(TasksPage(), "Tasks")
+        self.tabs.addTab(TicketsPage(), "Tickets")
+        self.tabs.addTab(PurchaseOrdersPage(), "PO's")
+        self.tabs.addTab(PreventativeMaintenancePage(), "PM's")
+
+        container_layout.addWidget(self.tabs)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.setCentralWidget(container)
+
+        self.statusBar().showMessage("Ready")
+        self._load_current_user()
+        self._load_sites()
+        self.site_combo.currentIndexChanged.connect(self._on_site_changed)
+
+    def _toggle_theme(self) -> None:
+        self.theme.toggle()
+        button = self.service_tickets_page.theme_button
+        button.setToolTip("Switch to light theme" if self.theme.is_dark else "Switch to dark theme")
+
+    def _open_settings(self) -> None:
+        SettingsDialog(self).exec()
+
+    def _load_current_user(self) -> None:
+        self.user_details_label.setText("Unknown, Unknown")
+        try:
+            user = get_current_user()
+        except Exception:
+            self.logger.exception("Unable to load current user")
+            self.user_details_label.setText("Unavailable, Unavailable")
+            return
+
+        if user is None:
+            self.user_details_label.setText("Not found, Unknown")
+            return
+
+        name = (user.full_name or "").strip()
+        if not name:
+            name = " ".join(part.strip() for part in (user.first_name, user.last_name) if part and part.strip())
+        name = name or "Unknown"
+        self.user_details_label.setText(f"{name}, Unknown")
+
+        if user.user_type_id is not None:
+            try:
+                user_type = get_user_type_by_id(user.user_type_id)
+            except Exception:
+                self.logger.exception("Unable to load current user type")
+                self.user_details_label.setText(f"{name}, Unavailable")
+                return
+            if user_type and user_type.user_type and user_type.user_type.strip():
+                self.user_details_label.setText(f"{name}, {user_type.user_type.strip()}")
+
+    def _load_sites(self) -> None:
+        blocker = QSignalBlocker(self.site_combo)
+        self.site_combo.clear()
+        try:
+            sites = Sites().list_by_name()
+
+            selected_site_id = get_site_id()
+            selected_index = 0
+            for site in sites:
+                site_id = int(site["ID"])
+                site_name = str(site["SiteName"])
+                index = self.site_combo.count()
+                self.site_combo.addItem(site_name, site_id)
+                if site_id == selected_site_id:
+                    selected_index = index
+
+            self.site_combo.setCurrentIndex(selected_index)
+            if sites and self.site_combo.currentData() != selected_site_id:
+                set_site_id(int(self.site_combo.currentData()))
+        except Exception:
+            self.logger.exception("Unable to load sites")
+            self.statusBar().showMessage("Unable to load sites")
+        finally:
+            del blocker
+
+    def _on_site_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        site_id = int(self.site_combo.itemData(index))
+        set_site_id(site_id)
+        self.statusBar().showMessage(f"Site: {self.site_combo.currentText()}")
+        self.logger.info("Selected site ID: %s", site_id)
+        self.service_tickets_page.current_page = 1
+        self.service_tickets_page.refresh_data()
+
+    def _on_tab_changed(self, index: int) -> None:
+        tab_name = self.tabs.tabText(index) if index >= 0 else "None"
+        self.statusBar().showMessage(tab_name)
+        self.logger.info("Selected tab: %s", tab_name)

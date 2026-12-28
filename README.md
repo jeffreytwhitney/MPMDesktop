@@ -1,0 +1,155 @@
+# MPMDesktop
+
+## Running the application
+
+Install the runtime dependencies with `python -m pip install -r requirements.txt`,
+then run `python MPMDesktop.py`.
+
+## Building the Windows executable
+
+Install the development dependencies with
+`python -m pip install -r requirements-dev.txt`, ensure `db.env` exists in the
+project directory, then run `.\build_executable.ps1`. The executable is written
+to `output\MPMDesktop.exe` and contains `db.env` as its default database
+configuration. Each successful build copies the project `.env` to `output`,
+overwriting any existing `output\.env`. Rebuild after changing bundled defaults.
+
+**Bundling does not protect credentials.** Anyone with the executable can
+extract its contents. Treat the executable, `db.env`, and any external override
+as sensitive; the database values are Base64-encoded, not encrypted. Both
+`db.env` and the build output are excluded from Git.
+
+## Theme and settings
+
+Use the half-light, half-dark circle in the Service Tickets footer to switch
+between the application's light and dark themes for the current session.
+The gear button opens logging settings. Saving applies the
+level immediately; Cancel leaves it unchanged. Site
+and service-ticket queries use the configured database, which must contain the
+required MPM tables and views.
+
+## Data access
+
+Forms use the SQLAlchemy Core classes in the entity-specific `data` modules
+rather than issuing SQL. `ProgrammingTickets` represents `tblProject`;
+`ServiceTickets` and `ServiceTicketList` both live in `data.service_tickets`.
+The other modules cover departments, sites, programming tasks, task notes and
+time entries, users, types, statuses, and service-ticket notes.
+
+Entity classes provide `get(id)`, `add(**values)`, and `update(**values)`.
+Queries return database column names and values as dictionaries; `get` returns
+`None` when there is no match. List classes for users, departments, notes,
+sites, and types provide both `list(**filters)` and `page(...)`. Task and
+programming-ticket lists are paginated; the exception is
+`TaskList.for_programming_ticket(id)`, which returns all tasks whose `ProjectID`
+matches the programming ticket ID. The obsolete `tblTask.TicketNumber` column
+is not exposed. Service-ticket lists use the existing
+grid-specific paginated query. Status lists provide unpaginated lookups only.
+
+For generic list queries, filter and sort names are exact database column names
+and values are parameterized. Pages include `records`, `total_rows`, `page`,
+and `total_pages`; requested pages past the end are clamped to the last page.
+Sorting defaults to `ID` and uses `ID` as a tie-breaker for other fields:
+
+```python
+from data.programming_tickets import ProgrammingTicketList
+from data.task_notes import TaskNotes
+from data.tasks import TaskList
+from data.users import UserList
+
+programmers = UserList().list(UserTypeID=1)
+user_page = UserList().page(page=1, page_size=25, sort_by="LName", UserTypeID=1)
+ticket_page = ProgrammingTicketList().page(page=1, page_size=25, SiteID=1)
+tasks = TaskList().for_programming_ticket(ticket_page.records[0]["ID"])
+note_id = TaskNotes().add(
+    task_id=tasks[0]["ID"],
+    task_note="Work started",
+    is_note_automated=0,
+    update_employee_number="12345",
+)
+```
+
+For sorted ID/name choices, use the list classes' `get_all_departments`,
+`get_all_sites`, `get_all_task_statuses`, `get_all_user_types`,
+`get_all_task_types`, and `get_all_service_statuses` methods. Task types and
+service statuses also have `get_active_task_types` and
+`get_active_service_statuses`. The supplied department, site, task-status and
+user-type tables have no active flag, so no active-only lookup is provided.
+These methods return `NameOption(id, name)` tuples, sorted by name using the
+database collation and then by ID; nullable names remain `None`.
+
+`UserList` also provides `get_active_metrology_users`,
+`get_active_metrology_programmers`, `get_active_quality_engineers_by_department`,
+`get_active_cell_leads_by_department`, and
+`get_active_manufacturing_engineers_by_department`. The department methods
+take a department ID. These return the same ID/name tuples, with user names in
+the database's `DisplayName` (last name, first name) format.
+
+`add(**values)` and `update(**values)` call the existing stored procedures
+inside a transaction, preserving their validation and side effects. Arguments
+are the procedure's parameter names, including capitalization, and all must be
+supplied even if a value is `None`. The names can be inspected through
+`Tasks.add_procedure.parameters` or `Tasks.update_procedure.parameters`.
+Creates return the new ID when the procedure provides one; adding task time
+returns `None` because the procedure can update an existing entry instead.
+Errors propagate to the caller. Writes without an existing procedure raise
+`NotImplementedError`; in particular, notes cannot currently be edited and
+status and user-type tables are read-only. The original `data.repositories`
+imports remain available. The application does not create or migrate the
+database schema.
+
+The logging level and site selection are saved to `.env`. Database settings
+can be supplied in an external `db.env` alongside the application or
+executable; editing it requires an application restart. The application
+directory must be writable when saving settings. For each database setting,
+the startup precedence is: process environment, external `db.env`, bundled
+`db.env`, then the legacy `.env`. Other settings retain their existing
+process-environment-over-`.env` precedence. Database settings left in an
+older `.env` still work. Saving the logging level does not change database
+settings or create a `db.env` override. Restrict access to the settings files.
+
+## Users
+
+`data.users` provides `User` and `UserType` models and read-only lookups by ID,
+network name, and current OS account. On Windows, the current account name is
+obtained from Windows without a domain prefix; `tblUser.NetworkUserName` must
+store that form. Matching follows the database column's collation. No match
+returns `None`, duplicate matches raise `ValueError`, and database errors
+propagate to the caller. The user-type lookup assumes the table is named
+`dbo.tblUserType` and has `ID` and `UserType` columns.
+
+The main window displays the current user's name and user type at startup, with
+placeholders when details cannot be found or loaded. The lookup returns inactive
+users too, preserving the nullable database values. It does not enforce
+permissions; no access rules, subtype behavior, or treatment of inactive/unknown
+users have been defined. A local account name lookup alone is not a secure
+authentication boundary against a user who can modify the application or its
+database access.
+
+## Running the tests
+
+Install the development dependencies and run pytest from the project directory:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests use pytest-qt and default to Qt's offscreen platform; an explicitly
+configured `QT_QPA_PLATFORM` takes precedence. They use mocked SQL Server
+connections and an in-memory SQLite database, do not load the application's
+`.env` file, and write test configuration only to temporary directories. A
+live database is not required.
+
+If pytest reports a Windows permission error during temporary-directory cleanup,
+run it with a new, dedicated temporary directory instead:
+
+```powershell
+$testTemp = Join-Path $env:TEMP ("mpmdesktop-tests-" + [guid]::NewGuid())
+python -m pytest --basetemp $testTemp
+Remove-Item -LiteralPath $testTemp -Recurse -Force
+```
+
+Pytest deletes the directory passed to `--basetemp` if it already exists, so
+do not point it at a directory containing files you want to keep.
+

@@ -1,0 +1,2 @@
+"""MPMDesktop application package."""
+

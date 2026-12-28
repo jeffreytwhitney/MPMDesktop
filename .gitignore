@@ -1,0 +1,19 @@
+/.env
+/db.env
+/.mpmd-settings-*
+/build/
+/dist/
+/output/
+/.idea/.gitignore
+/.idea/misc.xml
+/.idea/modules.xml
+/.idea/MPMDesktop.iml
+/.idea/inspectionProfiles/profiles_settings.xml
+/.idea/inspectionProfiles/Project_Default.xml
+/.idea/vcs.xml
+/__pycache__/
+/**/__pycache__/
+/*.log
+/.pytest_cache/
+/temp/DBStuff.sql
+/temp/The Entire DB.sql

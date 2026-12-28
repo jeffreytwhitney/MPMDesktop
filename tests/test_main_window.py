@@ -1,0 +1,234 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import QDialog
+
+from app import main_window
+from app.theme import ThemeController
+
+
+@pytest.fixture(autouse=True)
+def restore_application_appearance(qapp):
+    style = qapp.style().objectName()
+    palette = QPalette(qapp.palette())
+    yield
+    qapp.setStyle(style)
+    qapp.setPalette(palette)
+
+
+@pytest.fixture(autouse=True)
+def mock_current_user(monkeypatch):
+    monkeypatch.setattr(main_window, "get_current_user", lambda: None)
+
+
+@pytest.fixture
+def window(qtbot, monkeypatch, ticket_database):
+    class SiteRepository:
+        def list_by_name(self):
+            return [{"ID": 1, "SiteName": "First"}, {"ID": 2, "SiteName": "Second"}]
+
+    monkeypatch.setattr(main_window, "Sites", SiteRepository)
+    monkeypatch.setattr(main_window, "get_site_id", lambda: 2)
+    user = SimpleNamespace(full_name="Ada Smith", first_name="Ada", last_name="Smith", user_type_id=1)
+    monkeypatch.setattr(main_window, "get_current_user", lambda: user)
+    monkeypatch.setattr(main_window, "get_user_type_by_id", lambda user_type_id: SimpleNamespace(user_type="Metrology Programmer"))
+    save_site = Mock()
+    monkeypatch.setattr(main_window, "set_site_id", save_site)
+    widget = main_window.MainWindow()
+    qtbot.addWidget(widget)
+    widget.show()
+    qtbot.waitExposed(widget)
+    return widget, save_site
+
+
+def test_window_tabs_and_saved_site(window):
+    widget, save_site = window
+    assert widget.windowTitle() == "MPMDesktop"
+    assert [widget.tabs.tabText(i) for i in range(widget.tabs.count())] == [
+        "Service Tickets", "Tasks", "Tickets", "PO's", "PM's"
+    ]
+    assert widget.site_combo.currentText() == "Second"
+    assert widget.site_combo.currentData() == 2
+    assert 140 <= widget.site_combo.width() <= 160
+    assert widget.user_details_label.text() == "Ada Smith, Metrology Programmer"
+    assert widget.site_combo.x() < widget.user_details_label.x()
+    assert widget.user_details_label.geometry().right() >= widget.centralWidget().width() - 12
+    save_site.assert_not_called()
+
+
+def test_changing_site_saves_selection_and_refreshes(window, ticket_database):
+    widget, save_site = window
+    widget.service_tickets_page.current_page = 3
+    before = len(ticket_database.queries)
+    widget.site_combo.setCurrentIndex(0)
+    save_site.assert_called_once_with(1)
+    assert widget.service_tickets_page.current_page == 1
+    assert len(ticket_database.queries) == before + 1
+    assert widget.statusBar().currentMessage() == "Site: First"
+
+
+def test_reloading_sites_keeps_one_signal_connection(window, ticket_database):
+    widget, save_site = window
+    before = len(ticket_database.queries)
+    widget._load_sites()
+    assert widget.site_combo.count() == 2
+    assert widget.site_combo.currentData() == 2
+    assert len(ticket_database.queries) == before
+    save_site.assert_not_called()
+    widget.site_combo.setCurrentIndex(0)
+    save_site.assert_called_once_with(1)
+    assert len(ticket_database.queries) == before + 1
+
+
+def test_site_reload_selects_and_saves_available_fallback(window, monkeypatch):
+    widget, save_site = window
+    monkeypatch.setattr(main_window, "get_site_id", lambda: 999)
+    widget._load_sites()
+    assert widget.site_combo.currentData() == 1
+    save_site.assert_called_once_with(1)
+
+
+def test_selecting_tab_updates_status(window):
+    widget, _ = window
+    widget.tabs.setCurrentIndex(1)
+    assert widget.statusBar().currentMessage() == "Tasks"
+
+
+def test_theme_starts_light_with_a_dark_system_palette(qapp):
+    system_palette = QPalette(qapp.palette())
+    system_palette.setColor(QPalette.ColorRole.Window, QColor("#1e1e1e"))
+    system_palette.setColor(QPalette.ColorRole.Base, QColor("#2d2d2d"))
+    qapp.setPalette(system_palette)
+
+    theme = ThemeController(qapp)
+
+    assert not theme.is_dark
+    assert qapp.style().objectName().lower() == "fusion"
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
+    assert qapp.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
+
+
+def test_theme_text_colors_have_readable_contrast(qapp):
+    def luminance(color):
+        channels = color.getRgbF()[:3]
+        linear = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4 for channel in channels]
+        return sum(weight * channel for weight, channel in zip((0.2126, 0.7152, 0.0722), linear))
+
+    theme = ThemeController(qapp)
+    roles = QPalette.ColorRole
+    for palette in (theme.light_palette, theme.dark_palette):
+        for background, foreground in (
+            (roles.Window, roles.WindowText),
+            (roles.Base, roles.Text),
+            (roles.Button, roles.ButtonText),
+            (roles.Highlight, roles.HighlightedText),
+            (roles.ToolTipBase, roles.ToolTipText),
+        ):
+            low, high = sorted((luminance(palette.color(background)), luminance(palette.color(foreground))))
+            assert (high + 0.05) / (low + 0.05) >= 4.5
+
+
+def test_theme_button_switches_application_palette_and_back(window, qapp):
+    widget, _ = window
+    button = widget.service_tickets_page.theme_button
+    image = button.icon().pixmap(32, 32).toImage()
+    assert button.text() == ""
+    assert button.accessibleName() == "Toggle light and dark theme"
+    assert image.pixelColor(8, 16).name() == "#252525"
+    assert image.pixelColor(24, 16).name() == "#ffffff"
+    assert image.pixelColor(0, 0).alpha() == 0
+    icon_key = button.icon().cacheKey()
+
+    assert widget.centralWidget().palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
+    assert widget.service_tickets_page.table.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
+    assert button.toolTip() == "Switch to dark theme"
+    button.click()
+    qapp.processEvents()
+    assert widget.theme.is_dark
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
+    assert widget.centralWidget().palette().color(QPalette.ColorRole.Window).name() == "#252525"
+    assert widget.service_tickets_page.table.palette().color(QPalette.ColorRole.Base).name() == "#1c1c1c"
+    assert button.icon().cacheKey() == icon_key
+    assert button.toolTip() == "Switch to light theme"
+    button.click()
+    qapp.processEvents()
+    assert not widget.theme.is_dark
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
+    assert widget.service_tickets_page.table.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
+    assert button.icon().cacheKey() == icon_key
+    assert button.toolTip() == "Switch to dark theme"
+
+
+@pytest.mark.parametrize("result", [QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted])
+def test_settings_dialog_does_not_reload_database(window, monkeypatch, result):
+    widget, _ = window
+    dialog = Mock()
+    dialog.exec.return_value = result
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(main_window, "SettingsDialog", factory)
+    load_user = Mock()
+    load_sites = Mock()
+    refresh = Mock()
+    monkeypatch.setattr(widget, "_load_current_user", load_user)
+    monkeypatch.setattr(widget, "_load_sites", load_sites)
+    monkeypatch.setattr(widget.service_tickets_page, "refresh_data", refresh)
+    widget.service_tickets_page.settings_button.click()
+    factory.assert_called_once_with(widget)
+    dialog.exec.assert_called_once_with()
+    load_user.assert_not_called()
+    load_sites.assert_not_called()
+    refresh.assert_not_called()
+
+
+def test_missing_user_displays_placeholder(window, monkeypatch):
+    widget, _ = window
+    monkeypatch.setattr(main_window, "get_current_user", lambda: None)
+    widget._load_current_user()
+    assert widget.user_details_label.text() == "Not found, Unknown"
+
+
+def test_null_name_and_user_type_display_placeholders(window, monkeypatch):
+    widget, _ = window
+    user = SimpleNamespace(full_name=None, first_name=None, last_name="Smith", user_type_id=None)
+    monkeypatch.setattr(main_window, "get_current_user", lambda: user)
+    monkeypatch.setattr(main_window, "get_user_type_by_id", Mock(side_effect=AssertionError("unexpected lookup")))
+    widget._load_current_user()
+    assert widget.user_details_label.text() == "Smith, Unknown"
+
+
+def test_missing_user_type_displays_placeholder(window, monkeypatch):
+    widget, _ = window
+    monkeypatch.setattr(main_window, "get_user_type_by_id", lambda user_type_id: None)
+    widget._load_current_user()
+    assert widget.user_details_label.text() == "Ada Smith, Unknown"
+
+
+def test_user_lookup_failure_is_reported(window, monkeypatch, caplog):
+    widget, _ = window
+    monkeypatch.setattr(main_window, "get_current_user", Mock(side_effect=RuntimeError("user query failed")))
+    widget._load_current_user()
+    assert widget.user_details_label.text() == "Unavailable, Unavailable"
+    assert "Unable to load current user" in caplog.text
+
+
+def test_user_type_failure_keeps_user_name(window, monkeypatch, caplog):
+    widget, _ = window
+    monkeypatch.setattr(main_window, "get_user_type_by_id", Mock(side_effect=RuntimeError("type query failed")))
+    widget._load_current_user()
+    assert widget.user_details_label.text() == "Ada Smith, Unavailable"
+    assert "Unable to load current user type" in caplog.text
+
+
+def test_site_query_failure_is_reported(qtbot, monkeypatch, ticket_database, caplog):
+    class FailingSites:
+        def list_by_name(self):
+            raise RuntimeError("site query failed")
+
+    monkeypatch.setattr(main_window, "Sites", FailingSites)
+    widget = main_window.MainWindow()
+    qtbot.addWidget(widget)
+    assert widget.site_combo.count() == 0
+    assert widget.statusBar().currentMessage() == "Unable to load sites"
+    assert "Unable to load sites" in caplog.text

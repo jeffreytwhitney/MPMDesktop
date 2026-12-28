@@ -1,0 +1,98 @@
+"""Application-wide light and dark themes."""
+
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtWidgets import QApplication
+
+
+def _palette(colors: dict[QPalette.ColorRole, str], disabled_text: str) -> QPalette:
+    palette = QPalette()
+    for role, color in colors.items():
+        palette.setColor(role, QColor(color))
+    for role in (
+        QPalette.ColorRole.Text, QPalette.ColorRole.WindowText,
+        QPalette.ColorRole.ButtonText, QPalette.ColorRole.PlaceholderText,
+    ):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(disabled_text))
+    return palette
+
+
+_LIGHT_COLORS = {
+    QPalette.ColorRole.Window: "#f6f7f9",
+    QPalette.ColorRole.WindowText: "#1a1d21",
+    QPalette.ColorRole.Base: "#ffffff",
+    QPalette.ColorRole.AlternateBase: "#eef1f4",
+    QPalette.ColorRole.ToolTipBase: "#fffbe6",
+    QPalette.ColorRole.ToolTipText: "#202020",
+    QPalette.ColorRole.Text: "#1a1d21",
+    QPalette.ColorRole.Button: "#e5e9ee",
+    QPalette.ColorRole.ButtonText: "#1a1d21",
+    QPalette.ColorRole.BrightText: "#9b1c1c",
+    QPalette.ColorRole.Highlight: "#1e5e9e",
+    QPalette.ColorRole.HighlightedText: "#ffffff",
+    QPalette.ColorRole.Link: "#075aac",
+    QPalette.ColorRole.LinkVisited: "#613e9b",
+    QPalette.ColorRole.Light: "#ffffff",
+    QPalette.ColorRole.Midlight: "#f5f6f8",
+    QPalette.ColorRole.Dark: "#8b939d",
+    QPalette.ColorRole.Mid: "#b8bfc7",
+    QPalette.ColorRole.Shadow: "#525c66",
+    QPalette.ColorRole.PlaceholderText: "#606c77",
+    QPalette.ColorRole.Accent: "#1e5e9e",
+}
+
+_DARK_COLORS = {
+    QPalette.ColorRole.Window: "#252525",
+    QPalette.ColorRole.WindowText: "#f0f0f0",
+    QPalette.ColorRole.Base: "#1c1c1c",
+    QPalette.ColorRole.AlternateBase: "#303030",
+    QPalette.ColorRole.ToolTipBase: "#383838",
+    QPalette.ColorRole.ToolTipText: "#ffffff",
+    QPalette.ColorRole.Text: "#f0f0f0",
+    QPalette.ColorRole.Button: "#353535",
+    QPalette.ColorRole.ButtonText: "#f0f0f0",
+    QPalette.ColorRole.BrightText: "#ff7777",
+    QPalette.ColorRole.Highlight: "#3b78b4",
+    QPalette.ColorRole.HighlightedText: "#ffffff",
+    QPalette.ColorRole.Link: "#80bfff",
+    QPalette.ColorRole.LinkVisited: "#ccaaff",
+    QPalette.ColorRole.Light: "#5b5b5b",
+    QPalette.ColorRole.Midlight: "#484848",
+    QPalette.ColorRole.Dark: "#151515",
+    QPalette.ColorRole.Mid: "#303030",
+    QPalette.ColorRole.Shadow: "#0c0c0c",
+    QPalette.ColorRole.PlaceholderText: "#b5b5b5",
+    QPalette.ColorRole.Accent: "#3b78b4",
+}
+
+
+def theme_icon() -> QIcon:
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    circle = QRectF(2, 2, 28, 28)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#ffffff"))
+    painter.drawEllipse(circle)
+    painter.setBrush(QColor("#252525"))
+    painter.drawPie(circle, 90 * 16, 180 * 16)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor("#777777"), 1.5))
+    painter.drawEllipse(circle)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class ThemeController:
+    def __init__(self, app: QApplication):
+        self.app = app
+        self.app.setStyle("Fusion")
+        self.light_palette = _palette(_LIGHT_COLORS, "#696e74")
+        self.dark_palette = _palette(_DARK_COLORS, "#a3a3a3")
+        self.is_dark = False
+        self.app.setPalette(self.light_palette)
+
+    def toggle(self) -> None:
+        self.is_dark = not self.is_dark
+        self.app.setPalette(self.dark_palette if self.is_dark else self.light_palette)
