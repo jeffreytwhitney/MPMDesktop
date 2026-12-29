@@ -27,5 +27,5 @@ exe = EXE(
     [],
     name="MPMDesktop",
     icon=str(root / "MPMDesktop.ico"),
-    console=True,
+    console=False,
 )
