@@ -1,12 +1,15 @@
 import logging
 
 from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -21,16 +24,21 @@ from ui.settings_dialog import SettingsDialog
 from ui.theme import ThemeController
 from data.users import get_current_user, get_user_type_by_id
 from data.sites import Sites
-from lib.utilities import get_site_id, set_site_id
+from lib.settings import get_dark_mode, save_dark_mode
+from lib.utilities import get_bundle_directory, get_site_id, set_site_id
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.logger = logging.getLogger("MPMDesktop.MainWindow")
-        self.theme = ThemeController(QApplication.instance())
+        self.theme = ThemeController(QApplication.instance(), is_dark=get_dark_mode())
 
         self.setWindowTitle("MPMDesktop")
+        icon = QIcon(str(get_bundle_directory() / "MPMDesktop.png"))
+        if icon.isNull():
+            self.logger.error("Unable to load MPMDesktop.png window icon")
+        self.setWindowIcon(icon)
         self.resize(1100, 700)
         self.setMinimumSize(800, 500)
 
@@ -57,6 +65,7 @@ class MainWindow(QMainWindow):
         self.tabs.setMovable(False)
 
         self.service_tickets_page = ServiceTicketsPage()
+        self._update_theme_tooltip()
         self.service_tickets_page.theme_requested.connect(self._toggle_theme)
         self.service_tickets_page.settings_requested.connect(self._open_settings)
         self.tabs.addTab(self.service_tickets_page, "Service Tickets")
@@ -75,12 +84,23 @@ class MainWindow(QMainWindow):
         self.site_combo.currentIndexChanged.connect(self._on_site_changed)
 
     def _toggle_theme(self) -> None:
+        try:
+            save_dark_mode(not self.theme.is_dark)
+        except Exception:
+            self.logger.exception("Unable to save theme setting")
+            QMessageBox.warning(self, "Theme", "Unable to save theme setting. Check the log for details.")
+            return
         self.theme.toggle()
+        self._update_theme_tooltip()
+
+    def _update_theme_tooltip(self) -> None:
         button = self.service_tickets_page.theme_button
         button.setToolTip("Switch to light theme" if self.theme.is_dark else "Switch to dark theme")
 
     def _open_settings(self) -> None:
-        SettingsDialog(self).exec()
+        if SettingsDialog(self).exec() == QDialog.DialogCode.Accepted:
+            self.theme.set_dark(get_dark_mode())
+            self._update_theme_tooltip()
 
     def _load_current_user(self) -> None:
         self.user_details_label.setText("Unknown, Unknown")

@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from data.base import NameOption
 from data.departments import DepartmentList
 from data.service_statuses import ServiceStatusList
+from data.service_types import ServiceTypeList
 from data.sites import SiteList
 from data.task_statuses import TaskStatusList
 from data.task_types import TaskTypeList
@@ -71,6 +72,25 @@ def test_active_service_statuses_and_task_types_exclude_inactive_and_null(engine
     types = TaskTypeList(engine)
     assert types.get_all_task_types() == [(2, "Calibration"), (1, "Program"), (3, "Test")]
     assert types.get_active_task_types() == [(1, "Program")]
+
+
+def test_active_service_types_use_view_and_sort_by_name_and_id(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblServiceType" ("ID" INTEGER, "ServiceType" TEXT, "IsActive" INTEGER)'
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblServiceType" VALUES (?, ?, ?)',
+            [(4, "Weld", 1), (2, "Assembly", 1), (1, "Assembly", 1),
+             (3, "Inactive", 0), (5, "Unknown", None)],
+        )
+        connection.exec_driver_sql(
+            'CREATE VIEW dbo."qryActiveServiceTypes" AS '
+            'SELECT "ID", "ServiceType" FROM "tblServiceType" WHERE "IsActive" = 1'
+        )
+    assert ServiceTypeList(engine).get_active_service_types() == [
+        (1, "Assembly"), (2, "Assembly"), (4, "Weld"),
+    ]
 
 
 def test_active_metrology_users_and_programmers_are_sorted_and_role_filtered(engine):

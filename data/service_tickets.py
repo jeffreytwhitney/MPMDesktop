@@ -55,7 +55,8 @@ class ServiceTicketList(ServiceTickets):
              ticket_name: str, sort_column: int, descending: bool,
              page: int, page_size: int, department_id: int | None = None,
              exclude_gaging: bool = False, assignee_id: int | None = None,
-             unassigned: bool = False, submitter_id: int | None = None) -> ServiceTicketPage:
+             unassigned: bool = False, submitter_id: int | None = None,
+             ticket_type_id: int | None = None) -> ServiceTicketPage:
         if not 0 <= sort_column < len(_sort_columns):
             raise ValueError("Invalid service ticket sort column")
         if page < 1 or page_size < 1:
@@ -69,12 +70,14 @@ class ServiceTicketList(ServiceTickets):
         else:
             conditions.extend((_view.c.StatusID != 5, _view.c.StatusID != 6))
         if (department_id is not None or exclude_gaging or assignee_id is not None
-                or unassigned or submitter_id is not None):
+                or unassigned or submitter_id is not None or ticket_type_id is not None):
             ticket_conditions = [schema.service_tickets.c.SiteID == site_id]
             if department_id is not None:
                 ticket_conditions.append(schema.service_tickets.c.DepartmentID == department_id)
             if exclude_gaging:
                 ticket_conditions.append(schema.service_tickets.c.TicketTypeID.in_((1, 2, 7, 8)))
+            if ticket_type_id is not None:
+                ticket_conditions.append(schema.service_tickets.c.TicketTypeID == ticket_type_id)
             if submitter_id is not None:
                 ticket_conditions.append(schema.service_tickets.c.InitiatorID == submitter_id)
             if unassigned:

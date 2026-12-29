@@ -31,6 +31,16 @@ def get_log_level() -> str:
     return level if level in LOG_LEVELS else "INFO"
 
 
+def get_dark_mode() -> bool:
+    value = os.getenv("MPMD_DARK_MODE", "0").strip()
+    if value not in ("0", "1"):
+        logging.getLogger("MPMDesktop.Settings").warning(
+            "Invalid MPMD_DARK_MODE value; using light theme"
+        )
+        return False
+    return value == "1"
+
+
 def get_settings() -> Settings:
     return Settings(
         log_level=get_log_level(),
@@ -41,11 +51,7 @@ def get_settings() -> Settings:
     )
 
 
-def save_log_level(level: str) -> None:
-    """Persist the logging level without changing database settings."""
-    if level not in LOG_LEVELS:
-        raise ValueError("Invalid logging level")
-
+def _save_app_settings(values: dict[str, str]) -> None:
     app_dir = get_app_directory()
     env_file = app_dir / ".env"
     temporary_path = None
@@ -54,16 +60,44 @@ def save_log_level(level: str) -> None:
             temporary_path = Path(file.name)
         if env_file.exists():
             shutil.copyfile(env_file, temporary_path)
-        success, _, _ = set_key(str(temporary_path), "MPMD_LOG_LEVEL", level, quote_mode="always")
-        if not success:
-            raise OSError("Unable to write .env")
+        for key, value in values.items():
+            success, _, _ = set_key(str(temporary_path), key, value, quote_mode="always")
+            if not success:
+                raise OSError("Unable to write .env")
         os.replace(temporary_path, env_file)
     finally:
         if temporary_path is not None and temporary_path.exists():
             temporary_path.unlink()
 
-    os.environ["MPMD_LOG_LEVEL"] = level
+    os.environ.update(values)
+
+
+def save_log_level(level: str) -> None:
+    """Persist the logging level without changing database settings."""
+    if level not in LOG_LEVELS:
+        raise ValueError("Invalid logging level")
+    _save_app_settings({"MPMD_LOG_LEVEL": level})
     logging.getLogger().setLevel(level)
+
+
+def save_dark_mode(is_dark: bool) -> None:
+    """Persist the selected theme without changing other settings."""
+    if not isinstance(is_dark, bool):
+        raise ValueError("Dark mode must be a boolean")
+    _save_app_settings({"MPMD_DARK_MODE": "1" if is_dark else "0"})
+
+
+def save_application_preferences(log_level: str, is_dark: bool) -> None:
+    """Persist logging and theme settings together."""
+    if log_level not in LOG_LEVELS:
+        raise ValueError("Invalid logging level")
+    if not isinstance(is_dark, bool):
+        raise ValueError("Dark mode must be a boolean")
+    _save_app_settings({
+        "MPMD_LOG_LEVEL": log_level,
+        "MPMD_DARK_MODE": "1" if is_dark else "0",
+    })
+    logging.getLogger().setLevel(log_level)
 
 
 def save_settings(settings: Settings) -> None:

@@ -259,6 +259,12 @@ def test_service_ticket_exclude_gaging_filters_counts_and_departments():
     combined = tickets.page(**options, submitter_id=101, unassigned=True, exclude_gaging=True)
     assert combined.total_rows == 1 and combined.records[0]["TicketNumber"] == "1"
     assert tickets.page(**options, submitter_id=102, department_id=20).records[0]["TicketNumber"] == "4"
+    ticket_type = tickets.page(**options, ticket_type_id=3)
+    assert ticket_type.total_rows == 1 and ticket_type.records[0]["TicketNumber"] == "5"
+    assert tickets.page(**options, ticket_type_id=3, exclude_gaging=True).total_rows == 0
+    type_and_submitter = tickets.page(**options, ticket_type_id=7, submitter_id=101, department_id=20)
+    assert type_and_submitter.total_rows == 1 and type_and_submitter.records[0]["TicketNumber"] == "3"
+    assert tickets.page(**options, ticket_type_id=7, submitter_id=102).total_rows == 0
     small_page = dict(options, page_size=1)
     assert tickets.page(**small_page, submitter_id=101).total_pages == 3
     assert tickets.page(**options, assignee_id=200, department_id=10, exclude_gaging=True).total_rows == 0
@@ -269,6 +275,7 @@ def test_service_ticket_exclude_gaging_filters_counts_and_departments():
     assert completed.total_rows == 1 and completed.records[0]["TicketNumber"] == "7"
     assert tickets.page(**options, unassigned=True).total_rows == 1
     assert tickets.page(**options, submitter_id=101).records[0]["TicketNumber"] == "7"
+    assert tickets.page(**options, ticket_type_id=7).records[0]["TicketNumber"] == "7"
     engine.dispose()
 
 

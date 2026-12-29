@@ -3,10 +3,11 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtGui import QColor, QPalette
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialog, QStyle, QStyleOptionButton
 
 from ui import main_window
 from ui.theme import ThemeController
+from lib import settings
 
 
 @pytest.fixture(autouse=True)
@@ -24,12 +25,14 @@ def mock_current_user(monkeypatch):
 
 
 @pytest.fixture
-def window(qtbot, monkeypatch, ticket_database):
+def window(qtbot, monkeypatch, ticket_database, tmp_path):
     class SiteRepository:
         def list_by_name(self):
             return [{"ID": 1, "SiteName": "First"}, {"ID": 2, "SiteName": "Second"}]
 
     monkeypatch.setattr(main_window, "Sites", SiteRepository)
+    monkeypatch.setattr(settings, "get_app_directory", lambda: tmp_path)
+    monkeypatch.setenv("MPMD_DARK_MODE", "0")
     monkeypatch.setattr(main_window, "get_site_id", lambda: 2)
     user = SimpleNamespace(full_name="Ada Smith", first_name="Ada", last_name="Smith", user_type_id=1)
     monkeypatch.setattr(main_window, "get_current_user", lambda: user)
@@ -46,6 +49,7 @@ def window(qtbot, monkeypatch, ticket_database):
 def test_window_tabs_and_saved_site(window):
     widget, save_site = window
     assert widget.windowTitle() == "MPMDesktop"
+    assert not widget.windowIcon().isNull()
     assert [widget.tabs.tabText(i) for i in range(widget.tabs.count())] == [
         "Service Tickets", "Tasks", "Tickets", "PO's", "PM's"
     ]
@@ -130,7 +134,7 @@ def test_theme_text_colors_have_readable_contrast(qapp):
             assert (high + 0.05) / (low + 0.05) >= 4.5
 
 
-def test_theme_button_switches_application_palette_and_back(window, qapp):
+def test_theme_button_switches_application_palette_and_back(window, qapp, tmp_path):
     widget, _ = window
     button = widget.service_tickets_page.theme_button
     image = button.icon().pixmap(32, 32).toImage()
@@ -147,6 +151,8 @@ def test_theme_button_switches_application_palette_and_back(window, qapp):
     button.click()
     qapp.processEvents()
     assert widget.theme.is_dark
+    assert settings.get_dark_mode()
+    assert "MPMD_DARK_MODE='1'" in (tmp_path / ".env").read_text(encoding="utf-8")
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
     assert widget.centralWidget().palette().color(QPalette.ColorRole.Window).name() == "#252525"
     assert widget.service_tickets_page.table.palette().color(QPalette.ColorRole.Base).name() == "#1c1c1c"
@@ -155,10 +161,99 @@ def test_theme_button_switches_application_palette_and_back(window, qapp):
     button.click()
     qapp.processEvents()
     assert not widget.theme.is_dark
+    assert not settings.get_dark_mode()
+    assert "MPMD_DARK_MODE='0'" in (tmp_path / ".env").read_text(encoding="utf-8")
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
     assert widget.service_tickets_page.table.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
     assert button.icon().cacheKey() == icon_key
     assert button.toolTip() == "Switch to dark theme"
+
+
+def test_window_starts_with_saved_dark_theme(qtbot, monkeypatch, ticket_database, qapp):
+    class SiteRepository:
+        def list_by_name(self):
+            return [{"ID": 1, "SiteName": "First"}]
+
+    monkeypatch.setenv("MPMD_DARK_MODE", "1")
+    monkeypatch.setattr(main_window, "Sites", SiteRepository)
+    widget = main_window.MainWindow()
+    qtbot.addWidget(widget)
+    assert widget.theme.is_dark
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
+    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to light theme"
+
+
+def test_filter_dropdown_lists_follow_theme(window, qapp):
+    widget, _ = window
+    page = widget.service_tickets_page
+    dropdowns = (page.submitter_filter, page.ticket_type_filter, page.department_filter, page.assignee_filter)
+    for dark, text, base in ((True, "#f0f0f0", "#1c1c1c"), (False, "#1a1d21", "#ffffff")):
+        widget.theme.set_dark(dark)
+        qapp.processEvents()
+        for dropdown in dropdowns:
+            dropdown.showPopup()
+            qapp.processEvents()
+            palette = dropdown.view().palette()
+            assert palette.color(QPalette.ColorRole.Text).name() == text
+            assert palette.color(QPalette.ColorRole.Base).name() == base
+            dropdown.hidePopup()
+
+
+def test_light_checkbox_border_is_dark_without_changing_indicator_size(window, qapp):
+    widget, _ = window
+    checkbox = widget.service_tickets_page.show_completed_checkbox
+    option = QStyleOptionButton()
+    option.initFrom(checkbox)
+    rect = checkbox.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, checkbox)
+    qapp.processEvents()
+    image = checkbox.grab().toImage()
+    border = image.pixelColor(rect.left(), rect.center().y())
+    assert max(border.red(), border.green(), border.blue()) < 150
+    widget.theme.set_dark(True)
+    qapp.processEvents()
+    option.initFrom(checkbox)
+    dark_rect = checkbox.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, checkbox)
+    assert dark_rect.size() == rect.size()
+    assert checkbox.palette().color(QPalette.ColorRole.Window).name() == "#252525"
+
+
+def test_theme_save_failure_keeps_current_palette(window, monkeypatch, caplog):
+    widget, _ = window
+    monkeypatch.setattr(main_window, "save_dark_mode", Mock(side_effect=OSError("read-only")))
+    warning = Mock()
+    monkeypatch.setattr(main_window.QMessageBox, "warning", warning)
+    widget.service_tickets_page.theme_button.click()
+    assert not widget.theme.is_dark
+    assert not settings.get_dark_mode()
+    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to dark theme"
+    warning.assert_called_once()
+    assert "Unable to save theme setting" in caplog.text
+
+
+def test_settings_applies_saved_theme_without_reloading_data(window, monkeypatch, ticket_database, qapp):
+    widget, _ = window
+    before = len(ticket_database.queries)
+    dialog = Mock()
+
+    def save_and_accept():
+        settings.save_application_preferences("INFO", True)
+        return QDialog.DialogCode.Accepted
+
+    dialog.exec.side_effect = save_and_accept
+    monkeypatch.setattr(main_window, "SettingsDialog", Mock(return_value=dialog))
+    widget.service_tickets_page.settings_button.click()
+    assert widget.theme.is_dark
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
+    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to light theme"
+    assert len(ticket_database.queries) == before
+
+
+def test_settings_form_reflects_theme_button_selection(window, qtbot):
+    widget, _ = window
+    widget.service_tickets_page.theme_button.click()
+    dialog = main_window.SettingsDialog(widget)
+    qtbot.addWidget(dialog)
+    assert dialog.dark_mode_checkbox.isChecked()
 
 
 @pytest.mark.parametrize("result", [QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted])

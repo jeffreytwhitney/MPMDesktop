@@ -1,7 +1,9 @@
 """Service-ticket-type data access."""
 
+from sqlalchemy import select
+
 from data import schema
-from data.base import ListableRepository, PaginatedList, _procedure
+from data.base import ListableRepository, NameOption, PaginatedList, _procedure
 
 
 class ServiceTypes(ListableRepository):
@@ -13,3 +15,9 @@ class ServiceTypes(ListableRepository):
 
 class ServiceTypeList(PaginatedList):
     table = schema.service_types
+
+    def get_active_service_types(self) -> list[NameOption]:
+        types = schema.active_service_types
+        statement = select(types.c.ID, types.c.ServiceType).order_by(types.c.ServiceType, types.c.ID)
+        with self.engine.connect() as connection:
+            return [NameOption(row[0], row[1]) for row in connection.execute(statement)]

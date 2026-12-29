@@ -68,9 +68,15 @@ def ticket_database(monkeypatch):
                 NameOption(103, "Carol")
             ]
 
+    class FakeServiceTypes:
+        def get_active_service_types(self):
+            from data.base import NameOption
+            return [NameOption(1, "CMM Down"), NameOption(3, "Gaging")]
+
     monkeypatch.setattr(service_tickets, "ServiceTicketList", FakeTickets)
     monkeypatch.setattr(service_tickets, "DepartmentList", FakeDepartments)
     monkeypatch.setattr(service_tickets, "UserList", FakeUsers)
+    monkeypatch.setattr(service_tickets, "ServiceTypeList", FakeServiceTypes)
     monkeypatch.setattr(service_tickets, "get_site_id", lambda: 7)
     return state
 

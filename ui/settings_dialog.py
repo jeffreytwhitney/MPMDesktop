@@ -3,10 +3,10 @@
 import logging
 
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QMessageBox, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QMessageBox, QVBoxLayout,
 )
 
-from lib.settings import LOG_LEVELS, get_log_level, save_log_level
+from lib.settings import LOG_LEVELS, get_dark_mode, get_log_level, save_application_preferences
 
 
 class SettingsDialog(QDialog):
@@ -23,6 +23,13 @@ class SettingsDialog(QDialog):
         logging_form.addRow("Logging level:", self.log_level_combo)
         layout.addWidget(logging_group)
 
+        appearance_group = QGroupBox("Appearance")
+        appearance_form = QFormLayout(appearance_group)
+        self.dark_mode_checkbox = QCheckBox("Dark mode")
+        self.dark_mode_checkbox.setChecked(get_dark_mode())
+        appearance_form.addRow(self.dark_mode_checkbox)
+        layout.addWidget(appearance_group)
+
         buttons = QDialogButtonBox()
         buttons.addButton(QDialogButtonBox.StandardButton.Save)
         buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
@@ -32,7 +39,7 @@ class SettingsDialog(QDialog):
 
     def _save(self):
         try:
-            save_log_level(self.log_level_combo.currentText())
+            save_application_preferences(self.log_level_combo.currentText(), self.dark_mode_checkbox.isChecked())
         except Exception:
             logging.getLogger("MPMDesktop.Settings").exception("Unable to save settings")
             QMessageBox.warning(self, "Settings", "Unable to save settings. Check the log for details.")

@@ -14,7 +14,8 @@ from lib.db import DatabaseConnection
 def settings_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "get_app_directory", lambda: tmp_path)
     monkeypatch.setattr(settings, "get_bundle_directory", lambda: tmp_path)
-    for key in ("MPMD_LOG_LEVEL", "MPMD_DB_SERVER", "MPMD_DB_NAME", "MPMD_DB_USER", "MPMD_DB_PASSWORD"):
+    for key in ("MPMD_LOG_LEVEL", "MPMD_DARK_MODE", "MPMD_DB_SERVER", "MPMD_DB_NAME",
+                "MPMD_DB_USER", "MPMD_DB_PASSWORD"):
         monkeypatch.setenv(key, "original")
     for name in ("DB_SERVER", "DB_NAME", "DB_USER", "DB_PASSWORD"):
         monkeypatch.setattr(DatabaseConnection, name, "original")
@@ -215,23 +216,91 @@ def test_invalid_log_level_save_is_rejected(settings_environment):
     assert not (settings_environment[0] / ".env").exists()
 
 
+@pytest.mark.parametrize(("value", "expected"), [("1", True), ("0", False), ("", False)])
+def test_get_dark_mode(monkeypatch, value, expected):
+    monkeypatch.setenv("MPMD_DARK_MODE", value)
+    assert settings.get_dark_mode() is expected
+
+
+def test_missing_dark_mode_defaults_to_light_and_invalid_value_warns(monkeypatch, caplog):
+    monkeypatch.delenv("MPMD_DARK_MODE", raising=False)
+    assert not settings.get_dark_mode()
+    monkeypatch.setenv("MPMD_DARK_MODE", "invalid")
+    assert not settings.get_dark_mode()
+    assert "Invalid MPMD_DARK_MODE" in caplog.text
+
+
+def test_dark_mode_persists_without_changing_other_settings(settings_environment, monkeypatch):
+    directory, _ = settings_environment
+    env_file = directory / ".env"
+    env_file.write_text("# keep\nOTHER=keep\nMPMD_LOG_LEVEL=INFO\n", encoding="utf-8")
+    settings.save_dark_mode(True)
+    assert dotenv_values(env_file) == {"OTHER": "keep", "MPMD_LOG_LEVEL": "INFO", "MPMD_DARK_MODE": "1"}
+    assert "# keep" in env_file.read_text(encoding="utf-8")
+    assert settings.get_dark_mode()
+    monkeypatch.delenv("MPMD_DARK_MODE")
+    monkeypatch.setattr(db, "load_dotenv", load_dotenv)
+    db._load_configuration(directory, directory)
+    assert settings.get_dark_mode()
+    settings.save_dark_mode(False)
+    assert dotenv_values(env_file)["MPMD_DARK_MODE"] == "0"
+    assert not settings.get_dark_mode()
+
+
+def test_failed_dark_mode_save_preserves_file_and_environment(settings_environment, monkeypatch):
+    directory, _ = settings_environment
+    env_file = directory / ".env"
+    env_file.write_text("OTHER=keep\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "set_key", Mock(side_effect=OSError("read-only")))
+    with pytest.raises(OSError, match="read-only"):
+        settings.save_dark_mode(True)
+    assert env_file.read_text(encoding="utf-8") == "OTHER=keep\n"
+    assert db.os.environ["MPMD_DARK_MODE"] == "original"
+    assert not list(directory.glob(".mpmd-settings-*"))
+
+
+def test_preferences_save_is_atomic(settings_environment, monkeypatch):
+    directory, set_level = settings_environment
+    env_file = directory / ".env"
+    original = "OTHER=keep\nMPMD_LOG_LEVEL=INFO\nMPMD_DARK_MODE=0\n"
+    env_file.write_text(original, encoding="utf-8")
+    real_set_key = settings.set_key
+
+    def fail_second(path, key, value, **kwargs):
+        if key == "MPMD_DARK_MODE":
+            raise OSError("read-only")
+        return real_set_key(path, key, value, **kwargs)
+
+    monkeypatch.setattr(settings, "set_key", fail_second)
+    with pytest.raises(OSError, match="read-only"):
+        settings.save_application_preferences("DEBUG", True)
+    assert env_file.read_text(encoding="utf-8") == original
+    assert db.os.environ["MPMD_LOG_LEVEL"] == "original"
+    assert db.os.environ["MPMD_DARK_MODE"] == "original"
+    set_level.assert_not_called()
+    assert not list(directory.glob(".mpmd-settings-*"))
+
+
 @pytest.fixture
 def dialog(qtbot, monkeypatch):
     monkeypatch.setattr(settings_dialog, "get_log_level", lambda: "INFO")
+    monkeypatch.setattr(settings_dialog, "get_dark_mode", lambda: True)
     save = Mock()
-    monkeypatch.setattr(settings_dialog, "save_log_level", save)
+    monkeypatch.setattr(settings_dialog, "save_application_preferences", save)
     widget = settings_dialog.SettingsDialog()
     qtbot.addWidget(widget)
     return widget, save
 
 
-def test_dialog_shows_only_logging_and_saves_log_level(dialog):
+def test_dialog_shows_and_saves_logging_and_appearance(dialog):
     widget, save = dialog
-    assert [group.title() for group in widget.findChildren(QGroupBox)] == ["Logging"]
+    assert [group.title() for group in widget.findChildren(QGroupBox)] == ["Logging", "Appearance"]
     assert not widget.findChildren(QLineEdit)
+    assert widget.dark_mode_checkbox.isChecked()
     widget.log_level_combo.setCurrentText("WARNING")
+    widget.dark_mode_checkbox.setChecked(False)
     widget._save()
-    save.assert_called_once_with("WARNING")
+    save.assert_called_once_with("WARNING", False)
     assert widget.result() == QDialog.DialogCode.Accepted
 
 

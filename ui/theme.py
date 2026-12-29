@@ -2,7 +2,7 @@
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QComboBox
 
 
 def _palette(colors: dict[QPalette.ColorRole, str], disabled_text: str) -> QPalette:
@@ -85,14 +85,26 @@ def theme_icon() -> QIcon:
 
 
 class ThemeController:
-    def __init__(self, app: QApplication):
+    def __init__(self, app: QApplication, *, is_dark: bool = False):
         self.app = app
         self.app.setStyle("Fusion")
         self.light_palette = _palette(_LIGHT_COLORS, "#696e74")
         self.dark_palette = _palette(_DARK_COLORS, "#a3a3a3")
-        self.is_dark = False
-        self.app.setPalette(self.light_palette)
+        self.set_dark(is_dark)
 
     def toggle(self) -> None:
-        self.is_dark = not self.is_dark
-        self.app.setPalette(self.dark_palette if self.is_dark else self.light_palette)
+        self.set_dark(not self.is_dark)
+
+    def set_dark(self, is_dark: bool) -> None:
+        self.is_dark = is_dark
+        palette = self.dark_palette if self.is_dark else self.light_palette
+        self.app.setPalette(palette)
+        checkbox_palette = QPalette(palette)
+        if not self.is_dark:
+            # Fusion derives the native checkbox outline from the Window color.
+            checkbox_palette.setColor(QPalette.ColorRole.Window, QColor("#9099a3"))
+        self.app.setPalette(checkbox_palette, "QCheckBox")
+        for widget in self.app.allWidgets():
+            if isinstance(widget, QComboBox):
+                widget.setPalette(palette)
+                widget.view().setPalette(palette)

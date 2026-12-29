@@ -10,7 +10,7 @@ a = Analysis(
     [str(root / "MPMDesktop.py")],
     pathex=[str(root)],
     binaries=[],
-    datas=[(str(db_settings), ".")],
+    datas=[(str(db_settings), "."), (str(root / "MPMDesktop.png"), ".")],
     hiddenimports=["sqlalchemy.dialects.mssql.pymssql"],
     hookspath=[],
     hooksconfig={},
@@ -26,5 +26,6 @@ exe = EXE(
     a.datas,
     [],
     name="MPMDesktop",
+    icon=str(root / "MPMDesktop.ico"),
     console=True,
 )

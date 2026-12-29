@@ -63,6 +63,7 @@ service_tickets = _table("tblServiceTicket", """
 service_notes = _table("tblServiceNotes", "ID ServiceTicketID TaskNote CreatedTimestamp UpdateUserID")
 service_statuses = _table("tblServiceStatus", "ID ServiceStatus IsActive")
 service_types = _table("tblServiceType", "ID ServiceType IsActive IsActiveDisplay")
+active_service_types = _table("qryActiveServiceTypes", "ID ServiceType")
 active_service_ticket_submitters = _table("qryActiveServiceTicketSubmittors", "SiteID ID DisplayName")
 service_ticket_list = _table("qryServiceTicketList", """
     ID SiteID StatusID TicketNumber TicketName InitiatorFullName InitiatorDisplayName ServiceType

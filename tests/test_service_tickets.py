@@ -20,6 +20,7 @@ def test_initial_query_and_filter_row(ticket_page, ticket_database):
     assert page.table.cellWidget(0, 0) is page.ticket_number_filter
     assert page.table.cellWidget(0, 1) is page.ticket_name_filter
     assert page.table.cellWidget(0, 2) is page.submitter_filter
+    assert page.table.cellWidget(0, 3) is page.ticket_type_filter
     assert page.table.cellWidget(0, 4) is page.department_filter
     assert page.table.cellWidget(0, 6) is page.assignee_filter
     assert page.table.item(1, 0).text() == "42"
@@ -27,7 +28,8 @@ def test_initial_query_and_filter_row(ticket_page, ticket_database):
     assert "goldenrod" in page.ticket_name_filter.styleSheet()
     assert request == {
         "site_id": 7, "show_completed": False, "ticket_number": "", "ticket_name": "",
-        "department_id": None, "submitter_id": None, "assignee_id": None, "unassigned": False,
+        "department_id": None, "submitter_id": None, "ticket_type_id": None,
+        "assignee_id": None, "unassigned": False,
         "exclude_gaging": False, "sort_column": 0,
         "descending": True, "page": 1, "page_size": 25,
     }
@@ -133,6 +135,30 @@ def test_exclude_gaging_refreshes_and_resets_page(ticket_page, ticket_database):
     assert ticket_database.queries[-1]["show_completed"] is True
     page.exclude_gaging_checkbox.setChecked(False)
     assert ticket_database.queries[-1]["exclude_gaging"] is False
+
+
+def test_ticket_type_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
+    from ui.pages import service_tickets
+
+    page = ticket_page
+    assert [page.ticket_type_filter.itemText(i) for i in range(page.ticket_type_filter.count())] == [
+        "", "CMM Down", "Gaging",
+    ]
+    page.go_to_page(2)
+    page.ticket_type_filter.setCurrentIndex(2)
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: ticket_database.queries[-1]["ticket_type_id"] == 3, timeout=1500)
+    page.exclude_gaging_checkbox.setChecked(True)
+    assert ticket_database.queries[-1]["ticket_type_id"] == 3
+    assert ticket_database.queries[-1]["exclude_gaging"] is True
+    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    page.refresh_data()
+    assert page.ticket_type_filter.currentData() == 3
+    assert page.ticket_type_filter.count() == 3
+    assert ticket_database.queries[-1]["ticket_type_id"] == 3
+    page.ticket_type_filter.setCurrentIndex(0)
+    page.refresh_data()
+    assert ticket_database.queries[-1]["ticket_type_id"] is None
 
 
 def test_submitter_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):

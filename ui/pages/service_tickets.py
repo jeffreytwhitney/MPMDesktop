@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 from ui.theme import theme_icon
 from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
+from data.service_types import ServiceTypeList
 from data.users import UserList
 from lib.utilities import get_site_id
 
@@ -101,6 +102,7 @@ class ServiceTicketsPage(QWidget):
         self._columns_fitted = False
         self._filter_site_id = None
         self._assignees_loaded = False
+        self._service_types_loaded = False
         self.sort_column = 0
         self.sort_order = Qt.SortOrder.DescendingOrder
         self.filter_timer = QTimer(self)
@@ -176,21 +178,28 @@ class ServiceTicketsPage(QWidget):
             field.textChanged.connect(self._filter_changed)
             self.table.setCellWidget(0, column, field)
         self.submitter_filter = QComboBox()
-        self.submitter_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
         self.submitter_filter.addItem("", None)
         self.submitter_filter.currentIndexChanged.connect(self._filter_changed)
         self.table.setCellWidget(0, 2, self.submitter_filter)
+        self.ticket_type_filter = QComboBox()
+        self.ticket_type_filter.addItem("", None)
+        self.ticket_type_filter.currentIndexChanged.connect(self._filter_changed)
+        self.table.setCellWidget(0, 3, self.ticket_type_filter)
         self.department_filter = QComboBox()
-        self.department_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
         self.department_filter.addItem("", None)
         self.department_filter.currentIndexChanged.connect(self._filter_changed)
         self.table.setCellWidget(0, 4, self.department_filter)
         self.assignee_filter = QComboBox()
-        self.assignee_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
         self.assignee_filter.addItem("", None)
         self.assignee_filter.addItem("Unassigned", "unassigned")
         self.assignee_filter.currentIndexChanged.connect(self._filter_changed)
         self.table.setCellWidget(0, 6, self.assignee_filter)
+        for dropdown in (
+            self.submitter_filter, self.ticket_type_filter, self.department_filter, self.assignee_filter,
+        ):
+            dropdown.setStyleSheet(
+                "QComboBox { background-color: goldenrod; }"
+            )
         layout.addWidget(self.table)
 
         footer = QGridLayout()
@@ -305,6 +314,11 @@ class ServiceTicketsPage(QWidget):
                 for user in users:
                     self.assignee_filter.addItem(user.name or "", user.id)
                 self._assignees_loaded = True
+            if not self._service_types_loaded:
+                types = ServiceTypeList().get_active_service_types()
+                for ticket_type in types:
+                    self.ticket_type_filter.addItem(ticket_type.name or "", ticket_type.id)
+                self._service_types_loaded = True
             assignee = self.assignee_filter.currentData()
             result = ServiceTicketList().page(
                 site_id=site_id,
@@ -314,6 +328,7 @@ class ServiceTicketsPage(QWidget):
                 ticket_name=self.ticket_name_filter.text(),
                 department_id=self.department_filter.currentData(),
                 submitter_id=self.submitter_filter.currentData(),
+                ticket_type_id=self.ticket_type_filter.currentData(),
                 assignee_id=assignee if isinstance(assignee, int) else None,
                 unassigned=assignee == "unassigned",
                 sort_column=self.sort_column,

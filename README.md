@@ -13,6 +13,8 @@ project directory, then run `.\build_executable.ps1`. The executable is written
 to `output\MPMDesktop.exe` and contains `db.env` as its default database
 configuration. Each successful build copies the project `.env` to `output`,
 overwriting any existing `output\.env`. Rebuild after changing bundled defaults.
+`MPMDesktop.ico` supplies the executable icon; `MPMDesktop.png` is bundled
+for the main-window icon.
 
 **Bundling does not protect credentials.** Anyone with the executable can
 extract its contents. Treat the executable, `db.env`, and any external override
@@ -56,9 +58,10 @@ are reported to the caller.
 ## Theme and settings
 
 Use the half-light, half-dark circle in the Service Tickets footer to switch
-between the application's light and dark themes for the current session.
-The gear button opens logging settings. Saving applies the
-level immediately; Cancel leaves it unchanged. Site
+between the application's light and dark themes. The selection is saved as
+`MPMD_DARK_MODE` in `.env` (`1` for dark, `0` for light).
+The gear button opens logging and appearance settings. Saving applies both
+immediately; Cancel leaves them unchanged. Site
 and service-ticket queries use the configured database, which must contain the
 required MPM tables and views. The Department filter lists departments for the
 selected site; choose the blank option to remove that filter.
@@ -68,6 +71,8 @@ The Assignee filter lists active metrology users from all sites; choose
 **Unassigned** for tickets with no assignee, or the blank option for all tickets.
 The Submitted By filter lists active submitters for the selected site using
 `dbo.qryActiveServiceTicketSubmittors`; its blank option removes the filter.
+The Ticket Type filter lists `dbo.qryActiveServiceTypes`; its blank option
+removes the type filter. Exclude Gaging still applies when a type is selected.
 
 ## Data access
 
@@ -139,7 +144,7 @@ status and user-type tables are read-only. The original `data.repositories`
 imports remain available. The application does not create or migrate the
 database schema.
 
-The logging level and site selection are saved to `.env`. Database settings
+The logging level, theme, and site selection are saved to `.env`. Database settings
 can be supplied in an external `db.env` alongside the application or
 executable; editing it requires an application restart. The application
 directory must be writable when saving settings. For each database setting,
