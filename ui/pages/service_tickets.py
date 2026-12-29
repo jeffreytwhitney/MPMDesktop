@@ -1,6 +1,6 @@
 import logging
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSize, QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -17,8 +17,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.theme import theme_icon
+from ui.theme import theme_icon
+from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
+from data.users import UserList
 from lib.utilities import get_site_id
 
 
@@ -97,6 +99,8 @@ class ServiceTicketsPage(QWidget):
         self.page_size = 25
         self.total_rows = 0
         self._columns_fitted = False
+        self._filter_site_id = None
+        self._assignees_loaded = False
         self.sort_column = 0
         self.sort_order = Qt.SortOrder.DescendingOrder
         self.filter_timer = QTimer(self)
@@ -115,9 +119,12 @@ class ServiceTicketsPage(QWidget):
 
         controls = QHBoxLayout()
         self.show_completed_checkbox = QCheckBox("Show Completed")
-        self.show_completed_checkbox.toggled.connect(self._show_completed_changed)
+        self.show_completed_checkbox.toggled.connect(self._checkbox_filter_changed)
+        self.exclude_gaging_checkbox = QCheckBox("Exclude Gaging")
+        self.exclude_gaging_checkbox.toggled.connect(self._checkbox_filter_changed)
 
         controls.addWidget(self.show_completed_checkbox)
+        controls.addWidget(self.exclude_gaging_checkbox)
         controls.addStretch()
         controls.addWidget(QLabel("Rows per page:"))
 
@@ -168,6 +175,22 @@ class ServiceTicketsPage(QWidget):
             field.setStyleSheet("QLineEdit { background-color: goldenrod; color: black; }")
             field.textChanged.connect(self._filter_changed)
             self.table.setCellWidget(0, column, field)
+        self.submitter_filter = QComboBox()
+        self.submitter_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
+        self.submitter_filter.addItem("", None)
+        self.submitter_filter.currentIndexChanged.connect(self._filter_changed)
+        self.table.setCellWidget(0, 2, self.submitter_filter)
+        self.department_filter = QComboBox()
+        self.department_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
+        self.department_filter.addItem("", None)
+        self.department_filter.currentIndexChanged.connect(self._filter_changed)
+        self.table.setCellWidget(0, 4, self.department_filter)
+        self.assignee_filter = QComboBox()
+        self.assignee_filter.setStyleSheet("QComboBox { background-color: goldenrod; color: black; }")
+        self.assignee_filter.addItem("", None)
+        self.assignee_filter.addItem("Unassigned", "unassigned")
+        self.assignee_filter.currentIndexChanged.connect(self._filter_changed)
+        self.table.setCellWidget(0, 6, self.assignee_filter)
         layout.addWidget(self.table)
 
         footer = QGridLayout()
@@ -227,7 +250,7 @@ class ServiceTicketsPage(QWidget):
         footer.addLayout(actions, 0, 2, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(footer)
 
-    def _show_completed_changed(self) -> None:
+    def _checkbox_filter_changed(self) -> None:
         self.current_page = 1
         self.refresh_data()
 
@@ -259,11 +282,40 @@ class ServiceTicketsPage(QWidget):
     def refresh_data(self) -> None:
         self.filter_timer.stop()
         try:
+            site_id = get_site_id()
+            if site_id != self._filter_site_id:
+                departments = DepartmentList().get_departments_for_site(site_id)
+                submitters = UserList().get_active_service_ticket_submitters(site_id)
+                blocker = QSignalBlocker(self.department_filter)
+                self.department_filter.clear()
+                self.department_filter.addItem("", None)
+                for department in departments:
+                    self.department_filter.addItem(department.name or "", department.id)
+                del blocker
+                blocker = QSignalBlocker(self.submitter_filter)
+                self.submitter_filter.clear()
+                self.submitter_filter.addItem("", None)
+                for submitter in submitters:
+                    self.submitter_filter.addItem(submitter.name or "", submitter.id)
+                del blocker
+                self._filter_site_id = site_id
+                self.current_page = 1
+            if not self._assignees_loaded:
+                users = UserList().get_active_metrology_users()
+                for user in users:
+                    self.assignee_filter.addItem(user.name or "", user.id)
+                self._assignees_loaded = True
+            assignee = self.assignee_filter.currentData()
             result = ServiceTicketList().page(
-                site_id=get_site_id(),
+                site_id=site_id,
                 show_completed=self.show_completed_checkbox.isChecked(),
+                exclude_gaging=self.exclude_gaging_checkbox.isChecked(),
                 ticket_number=self.ticket_number_filter.text(),
                 ticket_name=self.ticket_name_filter.text(),
+                department_id=self.department_filter.currentData(),
+                submitter_id=self.submitter_filter.currentData(),
+                assignee_id=assignee if isinstance(assignee, int) else None,
+                unassigned=assignee == "unassigned",
                 sort_column=self.sort_column,
                 descending=self.sort_order == Qt.SortOrder.DescendingOrder,
                 page=self.current_page,

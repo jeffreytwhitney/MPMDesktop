@@ -87,6 +87,17 @@ def test_generic_list_validation_and_empty_page(engine):
             departments.page(**kwargs)
 
 
+def test_department_options_are_scoped_to_site(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblDepartment" ("ID", "SiteID", "DepartmentName") VALUES (?, ?, ?)',
+            [(1, 7, "Weld"), (2, 8, "Other"), (3, 7, "Assembly"), (4, 7, "Assembly")],
+        )
+    assert DepartmentList(engine).get_departments_for_site(7) == [
+        (3, "Assembly"), (4, "Assembly"), (1, "Weld")
+    ]
+
+
 def test_status_lists_are_unpaged():
     assert not hasattr(ServiceStatusList(), "page")
     assert not hasattr(TaskStatusList(), "page")

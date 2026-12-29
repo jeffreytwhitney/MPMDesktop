@@ -15,5 +15,4 @@
 /**/__pycache__/
 /*.log
 /.pytest_cache/
-/temp/DBStuff.sql
-/temp/The Entire DB.sql
+/temp/

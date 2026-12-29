@@ -19,6 +19,40 @@ extract its contents. Treat the executable, `db.env`, and any external override
 as sensitive; the database values are Base64-encoded, not encrypted. Both
 `db.env` and the build output are excluded from Git.
 
+## Email
+
+`EmailService` renders HTML with the existing SQL Server email procedures and
+templates, then sends it through the default account in a configured **classic
+Outlook for Windows** profile. Outlook may display security prompts, and a
+successful `Send` means Outlook accepted the message, not that it was delivered.
+The caller supplies the subject and recipient addresses; the procedures provide
+the HTML body, not the recipients or subject. Sending is explicit and is not yet
+connected to ticket or task actions.
+
+```python
+from lib.email_sender import EmailService
+
+EmailService().send(
+    "NEW_SERVICE_TICKET",
+    ticket_id=42,
+    to=["recipient@example.com"],
+    cc=["copy@example.com"],
+    subject="New service ticket",
+)
+```
+
+`data.email_messages.EmailMessages().render(event, **parameters)` can generate
+the body without sending it. Pass the procedure's input parameter names; for
+task events, `user_id` is the acting user's employee number, whereas group task
+events use the user's database ID. Group task events also require `project_id`,
+`task_count`, and a comma-separated `task_id_list`. Optional procedure
+parameters retain their database defaults. The mapped events and their
+parameters are defined in `data\email_messages.py`; row templates are composed
+by their parent procedures, not sent independently. `GROUP_UPDATE_REQUESTED` is
+not mapped because its generator could not be established from the supplied SQL.
+Database errors, empty bodies, unresolved Outlook recipients, and send errors
+are reported to the caller.
+
 ## Theme and settings
 
 Use the half-light, half-dark circle in the Service Tickets footer to switch
@@ -26,7 +60,14 @@ between the application's light and dark themes for the current session.
 The gear button opens logging settings. Saving applies the
 level immediately; Cancel leaves it unchanged. Site
 and service-ticket queries use the configured database, which must contain the
-required MPM tables and views.
+required MPM tables and views. The Department filter lists departments for the
+selected site; choose the blank option to remove that filter.
+Select **Exclude Gaging** to limit service tickets to ticket types 1, 2, 7,
+and 8.
+The Assignee filter lists active metrology users from all sites; choose
+**Unassigned** for tickets with no assignee, or the blank option for all tickets.
+The Submitted By filter lists active submitters for the selected site using
+`dbo.qryActiveServiceTicketSubmittors`; its blank option removes the filter.
 
 ## Data access
 

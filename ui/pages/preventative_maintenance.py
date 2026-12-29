@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import QWidget
 
-from app.pages.base_page import BasePage
+from ui.pages.base_page import BasePage
 
 
 class PreventativeMaintenancePage(BasePage):

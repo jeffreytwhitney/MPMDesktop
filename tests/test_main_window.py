@@ -5,8 +5,8 @@ import pytest
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QDialog
 
-from app import main_window
-from app.theme import ThemeController
+from ui import main_window
+from ui.theme import ThemeController
 
 
 @pytest.fixture(autouse=True)

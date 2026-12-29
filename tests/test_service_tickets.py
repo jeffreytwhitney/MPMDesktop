@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 from PyQt6.QtCore import QPoint, Qt
 
-from app.pages.service_tickets import ServiceTicketsPage
+from ui.pages.service_tickets import ServiceTicketsPage
 
 
 def click_header(qtbot, page, index):
@@ -19,12 +19,17 @@ def test_initial_query_and_filter_row(ticket_page, ticket_database):
     assert page.table.rowCount() == 2
     assert page.table.cellWidget(0, 0) is page.ticket_number_filter
     assert page.table.cellWidget(0, 1) is page.ticket_name_filter
+    assert page.table.cellWidget(0, 2) is page.submitter_filter
+    assert page.table.cellWidget(0, 4) is page.department_filter
+    assert page.table.cellWidget(0, 6) is page.assignee_filter
     assert page.table.item(1, 0).text() == "42"
     assert page.table.item(1, 1).text() == "Dave's ticket"
     assert "goldenrod" in page.ticket_name_filter.styleSheet()
     assert request == {
         "site_id": 7, "show_completed": False, "ticket_number": "", "ticket_name": "",
-        "sort_column": 0, "descending": True, "page": 1, "page_size": 25,
+        "department_id": None, "submitter_id": None, "assignee_id": None, "unassigned": False,
+        "exclude_gaging": False, "sort_column": 0,
+        "descending": True, "page": 1, "page_size": 25,
     }
     assert page.summary_label.text() == "Showing 1-25 of 63"
     assert page.table.horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
@@ -113,6 +118,102 @@ def test_clearing_filter_removes_predicate(qtbot, ticket_page, ticket_database):
     page.ticket_name_filter.clear()
     page.refresh_data()
     assert ticket_database.queries[-1]["ticket_name"] == ""
+
+
+def test_exclude_gaging_refreshes_and_resets_page(ticket_page, ticket_database):
+    page = ticket_page
+    assert page.exclude_gaging_checkbox.text() == "Exclude Gaging"
+    assert not page.exclude_gaging_checkbox.isChecked()
+    page.go_to_page(2)
+    page.exclude_gaging_checkbox.setChecked(True)
+    assert page.current_page == 1
+    assert ticket_database.queries[-1]["exclude_gaging"] is True
+    page.show_completed_checkbox.setChecked(True)
+    assert ticket_database.queries[-1]["exclude_gaging"] is True
+    assert ticket_database.queries[-1]["show_completed"] is True
+    page.exclude_gaging_checkbox.setChecked(False)
+    assert ticket_database.queries[-1]["exclude_gaging"] is False
+
+
+def test_submitter_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
+    from ui.pages import service_tickets
+
+    page = ticket_page
+    assert [page.submitter_filter.itemText(i) for i in range(page.submitter_filter.count())] == [
+        "", "Alice", "Bob",
+    ]
+    page.go_to_page(2)
+    page.submitter_filter.setCurrentIndex(2)
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: ticket_database.queries[-1]["submitter_id"] == 102, timeout=1500)
+    page.refresh_data()
+    assert page.submitter_filter.currentData() == 102
+    page.submitter_filter.setCurrentIndex(0)
+    page.refresh_data()
+    assert ticket_database.queries[-1]["submitter_id"] is None
+    page.submitter_filter.setCurrentIndex(1)
+    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    page.refresh_data()
+    assert [page.submitter_filter.itemText(i) for i in range(page.submitter_filter.count())] == [
+        "", "Carol",
+    ]
+    assert page.submitter_filter.currentData() is None
+    assert ticket_database.queries[-1]["submitter_id"] is None
+    assert ticket_database.queries[-1]["site_id"] == 8
+
+
+def test_assignee_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
+    from ui.pages import service_tickets
+
+    page = ticket_page
+    assert [page.assignee_filter.itemText(i) for i in range(page.assignee_filter.count())] == [
+        "", "Unassigned", "Alpha, Bea", "Zulu, Amy",
+    ]
+    page.go_to_page(2)
+    page.assignee_filter.setCurrentIndex(1)
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: ticket_database.queries[-1]["unassigned"], timeout=1500)
+    assert ticket_database.queries[-1]["assignee_id"] is None
+    page.assignee_filter.setCurrentIndex(3)
+    page.refresh_data()
+    assert ticket_database.queries[-1]["assignee_id"] == 200
+    assert ticket_database.queries[-1]["unassigned"] is False
+    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    page.refresh_data()
+    assert page.assignee_filter.currentData() == 200
+    assert page.assignee_filter.count() == 4
+    assert ticket_database.queries[-1]["assignee_id"] == 200
+    page.assignee_filter.setCurrentIndex(0)
+    page.refresh_data()
+    assert ticket_database.queries[-1]["assignee_id"] is None
+    assert ticket_database.queries[-1]["unassigned"] is False
+
+
+def test_department_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
+    from ui.pages import service_tickets
+
+    page = ticket_page
+    assert [page.department_filter.itemText(i) for i in range(page.department_filter.count())] == [
+        "", "Assembly", "Weld",
+    ]
+    page.go_to_page(2)
+    page.department_filter.setCurrentIndex(2)
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: ticket_database.queries[-1]["department_id"] == 20, timeout=1500)
+    page.refresh_data()
+    assert page.department_filter.currentData() == 20
+    page.department_filter.setCurrentIndex(0)
+    page.refresh_data()
+    assert page.department_filter.currentText() == ""
+    assert ticket_database.queries[-1]["department_id"] is None
+    page.department_filter.setCurrentIndex(1)
+    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    page.refresh_data()
+    assert page.department_filter.currentData() is None
+    assert page.department_filter.currentText() == ""
+    assert page.department_filter.itemText(1) == "Other"
+    assert ticket_database.queries[-1]["site_id"] == 8
+    assert ticket_database.queries[-1]["department_id"] is None
 
 
 def test_pagination_boundaries_and_page_size(ticket_page, ticket_database):

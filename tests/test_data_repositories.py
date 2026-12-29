@@ -122,7 +122,7 @@ def test_service_ticket_page_filters_sorting_and_clamping():
     connection.execute.side_effect = [count, rows]
     result = ServiceTicketList(engine).page(
         site_id=7, show_completed=False, ticket_number="12%_[\\",
-        ticket_name="O'Reilly", sort_column=2, descending=False, page=8, page_size=25,
+        ticket_name="O'Reilly", department_id=123, sort_column=2, descending=False, page=8, page_size=25,
     )
     assert (result.total_rows, result.page, result.total_pages) == (26, 2, 2)
     assert result.records == [{"TicketName": "Ticket"}]
@@ -134,6 +134,10 @@ def test_service_ticket_page_filters_sorting_and_clamping():
     assert "%12\\%\\_\\[\\\\%" in count_sql.params.values()
     assert "%O'Reilly%" in count_sql.params.values()
     assert "O'Reilly" not in str(count_sql)
+    for sql in (count_sql, page_sql):
+        assert "dbo.[tblServiceTicket]" in str(sql)
+        assert "[DepartmentID]" in str(sql)
+        assert 123 in sql.params.values()
     assert "coalesce(nullif(" in str(page_sql).lower()
     assert "OFFSET" in str(page_sql) and "FETCH FIRST" in str(page_sql)
     assert 25 in page_sql.params.values()
@@ -176,12 +180,25 @@ def test_service_ticket_page_executes_and_preserves_filters():
             [(1, 7, 1, "1", "100% complete"), (2, 7, 2, "2", "normal"),
              (3, 7, 5, "3", "100% complete"), (4, 8, 1, "4", "100% complete")],
         )
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblServiceTicket" ("ID" INTEGER, "SiteID" INTEGER, "DepartmentID" INTEGER)'
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblServiceTicket" VALUES (?, ?, ?)',
+            [(1, 7, 10), (2, 7, 20), (3, 7, 10), (4, 8, 10)],
+        )
     tickets = ServiceTicketList(engine)
     options = dict(site_id=7, show_completed=False, ticket_number="", ticket_name="",
                    sort_column=0, descending=True, page=1, page_size=1)
     first = tickets.page(**options)
     assert first.total_rows == 2 and first.total_pages == 2
     assert first.records[0]["TicketNumber"] == "2"
+    options.update(department_id=10)
+    department = tickets.page(**options)
+    assert department.total_rows == 1 and department.records[0]["TicketNumber"] == "1"
+    options.update(department_id=99)
+    assert tickets.page(**options).total_rows == 0
+    options.update(department_id=10)
     options.update(page=99, ticket_name="%")
     filtered = tickets.page(**options)
     assert filtered.page == 1 and filtered.total_rows == 1
@@ -189,6 +206,69 @@ def test_service_ticket_page_executes_and_preserves_filters():
     options.update(show_completed=True)
     completed = tickets.page(**options)
     assert completed.total_rows == 1 and completed.records[0]["TicketNumber"] == "3"
+    engine.dispose()
+
+
+def test_service_ticket_exclude_gaging_filters_counts_and_departments():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS dbo")
+        columns = ", ".join(
+            f'"{column.name}" ' + ("INTEGER" if column.name in {"ID", "SiteID", "StatusID"} else "TEXT")
+            for column in schema.service_ticket_list.columns
+        )
+        connection.exec_driver_sql(f'CREATE TABLE dbo."qryServiceTicketList" ({columns})')
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."qryServiceTicketList" '
+            '("ID", "SiteID", "StatusID", "TicketNumber") VALUES (?, ?, ?, ?)',
+            [(i, 7, 5 if i == 7 else 1, str(i)) for i in range(1, 8)],
+        )
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblServiceTicket" '
+            '("ID" INTEGER, "SiteID" INTEGER, "DepartmentID" INTEGER, "TicketTypeID" INTEGER, '
+            '"AssignedToID" INTEGER, "InitiatorID" INTEGER)'
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblServiceTicket" VALUES (?, ?, ?, ?, ?, ?)',
+            [(1, 7, 10, 1, None, 101), (2, 7, 10, 2, 100, 102),
+             (3, 7, 20, 7, 100, 101), (4, 7, 20, 8, 200, 102),
+             (5, 7, 10, 3, None, 101), (6, 7, 10, None, 200, None),
+             (7, 7, 10, 7, None, 101)],
+        )
+    tickets = ServiceTicketList(engine)
+    options = dict(site_id=7, show_completed=False, ticket_number="", ticket_name="",
+                   sort_column=0, descending=False, page=1, page_size=25)
+    assert tickets.page(**options).total_rows == 6
+    filtered = tickets.page(**options, exclude_gaging=True)
+    assert filtered.total_rows == 4
+    assert {row["TicketNumber"] for row in filtered.records} == {"1", "2", "3", "4"}
+    department = tickets.page(**options, exclude_gaging=True, department_id=10)
+    assert department.total_rows == 2
+    assert {row["TicketNumber"] for row in department.records} == {"1", "2"}
+    assignee = tickets.page(**options, assignee_id=100)
+    assert assignee.total_rows == 2
+    assert {row["TicketNumber"] for row in assignee.records} == {"2", "3"}
+    unassigned = tickets.page(**options, unassigned=True)
+    assert unassigned.total_rows == 2
+    assert {row["TicketNumber"] for row in unassigned.records} == {"1", "5"}
+    combined = tickets.page(**options, unassigned=True, exclude_gaging=True, department_id=10)
+    assert combined.total_rows == 1 and combined.records[0]["TicketNumber"] == "1"
+    submitter = tickets.page(**options, submitter_id=101)
+    assert submitter.total_rows == 3
+    assert {row["TicketNumber"] for row in submitter.records} == {"1", "3", "5"}
+    combined = tickets.page(**options, submitter_id=101, unassigned=True, exclude_gaging=True)
+    assert combined.total_rows == 1 and combined.records[0]["TicketNumber"] == "1"
+    assert tickets.page(**options, submitter_id=102, department_id=20).records[0]["TicketNumber"] == "4"
+    small_page = dict(options, page_size=1)
+    assert tickets.page(**small_page, submitter_id=101).total_pages == 3
+    assert tickets.page(**options, assignee_id=200, department_id=10, exclude_gaging=True).total_rows == 0
+    with pytest.raises(ValueError, match="assignee"):
+        tickets.page(**options, assignee_id=100, unassigned=True)
+    options["show_completed"] = True
+    completed = tickets.page(**options, exclude_gaging=True)
+    assert completed.total_rows == 1 and completed.records[0]["TicketNumber"] == "7"
+    assert tickets.page(**options, unassigned=True).total_rows == 1
+    assert tickets.page(**options, submitter_id=101).records[0]["TicketNumber"] == "7"
     engine.dispose()
 
 

@@ -12,13 +12,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.pages.preventative_maintenance import PreventativeMaintenancePage
-from app.pages.purchase_orders import PurchaseOrdersPage
-from app.pages.service_tickets import ServiceTicketsPage
-from app.pages.tasks import TasksPage
-from app.pages.tickets import TicketsPage
-from app.settings_dialog import SettingsDialog
-from app.theme import ThemeController
+from ui.pages.preventative_maintenance import PreventativeMaintenancePage
+from ui.pages.purchase_orders import PurchaseOrdersPage
+from ui.pages.service_tickets import ServiceTicketsPage
+from ui.pages.tasks import TasksPage
+from ui.pages.tickets import TicketsPage
+from ui.settings_dialog import SettingsDialog
+from ui.theme import ThemeController
 from data.users import get_current_user, get_user_type_by_id
 from data.sites import Sites
 from lib.utilities import get_site_id, set_site_id

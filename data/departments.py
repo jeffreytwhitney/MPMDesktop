@@ -18,3 +18,6 @@ class DepartmentList(PaginatedList):
 
     def get_all_departments(self) -> list[NameOption]:
         return self._name_options(self.table.c.DepartmentName)
+
+    def get_departments_for_site(self, site_id: int) -> list[NameOption]:
+        return self._name_options(self.table.c.DepartmentName, self.table.c.SiteID == site_id)

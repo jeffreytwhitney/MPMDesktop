@@ -74,9 +74,33 @@ def test_active_service_statuses_and_task_types_exclude_inactive_and_null(engine
 
 
 def test_active_metrology_users_and_programmers_are_sorted_and_role_filtered(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql('ALTER TABLE dbo."tblUser" ADD COLUMN "SiteID" INTEGER')
+        connection.exec_driver_sql('UPDATE dbo."tblUser" SET "SiteID" = "ID"')
     users = UserList(engine)
     assert users.get_active_metrology_users() == [(2, "Alpha, Bea"), (1, "Zulu, Amy")]
     assert users.get_active_metrology_programmers() == [(1, "Zulu, Amy")]
+
+
+def test_active_service_ticket_submitters_use_view_and_site(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblServiceTicket" ("SiteID" INTEGER, "InitiatorID" INTEGER)'
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblServiceTicket" VALUES (?, ?)',
+            [(7, 1), (7, 1), (7, 2), (7, 3), (8, 2), (8, 4)],
+        )
+        connection.exec_driver_sql(
+            'CREATE VIEW dbo."qryActiveServiceTicketSubmittors" AS '
+            'SELECT DISTINCT t."SiteID", u."ID", u."DisplayName" '
+            'FROM "tblServiceTicket" t JOIN "tblUser" u ON t."InitiatorID" = u."ID" '
+            'WHERE u."IsActive" = 1'
+        )
+    users = UserList(engine)
+    assert users.get_active_service_ticket_submitters(7) == [(2, "Alpha, Bea"), (1, "Zulu, Amy")]
+    assert users.get_active_service_ticket_submitters(8) == [(2, "Alpha, Bea"), (4, "Quality, Dee")]
+    assert users.get_active_service_ticket_submitters(9) == []
 
 
 def test_department_user_lookups_use_type_active_and_department(engine):

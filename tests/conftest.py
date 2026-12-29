@@ -32,7 +32,7 @@ def prevent_external_database(monkeypatch):
 @pytest.fixture
 def ticket_database(monkeypatch):
     """Record service-ticket requests and return deterministic test data."""
-    from app.pages import service_tickets
+    from ui.pages import service_tickets
     from data.service_tickets import ServiceTicketPage
 
     state = SimpleNamespace(
@@ -50,14 +50,34 @@ def ticket_database(monkeypatch):
             total_pages = max(1, (state.count + params["page_size"] - 1) // params["page_size"])
             return ServiceTicketPage(state.records, state.count, min(params["page"], total_pages), total_pages)
 
+    class FakeDepartments:
+        def get_departments_for_site(self, site_id):
+            from data.base import NameOption
+            return [NameOption(10, "Assembly"), NameOption(20, "Weld")] if site_id == 7 else [
+                NameOption(30, "Other")
+            ]
+
+    class FakeUsers:
+        def get_active_metrology_users(self):
+            from data.base import NameOption
+            return [NameOption(100, "Alpha, Bea"), NameOption(200, "Zulu, Amy")]
+
+        def get_active_service_ticket_submitters(self, site_id):
+            from data.base import NameOption
+            return [NameOption(101, "Alice"), NameOption(102, "Bob")] if site_id == 7 else [
+                NameOption(103, "Carol")
+            ]
+
     monkeypatch.setattr(service_tickets, "ServiceTicketList", FakeTickets)
+    monkeypatch.setattr(service_tickets, "DepartmentList", FakeDepartments)
+    monkeypatch.setattr(service_tickets, "UserList", FakeUsers)
     monkeypatch.setattr(service_tickets, "get_site_id", lambda: 7)
     return state
 
 
 @pytest.fixture
 def ticket_page(qtbot, ticket_database):
-    from app.pages.service_tickets import ServiceTicketsPage
+    from ui.pages.service_tickets import ServiceTicketsPage
 
     page = ServiceTicketsPage()
     qtbot.addWidget(page)

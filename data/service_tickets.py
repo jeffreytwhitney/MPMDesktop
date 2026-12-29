@@ -53,17 +53,37 @@ class ServiceTickets(Repository):
 class ServiceTicketList(ServiceTickets):
     def page(self, *, site_id: int, show_completed: bool, ticket_number: str,
              ticket_name: str, sort_column: int, descending: bool,
-             page: int, page_size: int) -> ServiceTicketPage:
+             page: int, page_size: int, department_id: int | None = None,
+             exclude_gaging: bool = False, assignee_id: int | None = None,
+             unassigned: bool = False, submitter_id: int | None = None) -> ServiceTicketPage:
         if not 0 <= sort_column < len(_sort_columns):
             raise ValueError("Invalid service ticket sort column")
         if page < 1 or page_size < 1:
             raise ValueError("Page and page size must be positive")
+        if unassigned and assignee_id is not None:
+            raise ValueError("Cannot filter by assignee and unassigned at the same time")
 
         conditions = [_view.c.SiteID == site_id]
         if show_completed:
             conditions.append(_view.c.StatusID.in_((5, 6)))
         else:
             conditions.extend((_view.c.StatusID != 5, _view.c.StatusID != 6))
+        if (department_id is not None or exclude_gaging or assignee_id is not None
+                or unassigned or submitter_id is not None):
+            ticket_conditions = [schema.service_tickets.c.SiteID == site_id]
+            if department_id is not None:
+                ticket_conditions.append(schema.service_tickets.c.DepartmentID == department_id)
+            if exclude_gaging:
+                ticket_conditions.append(schema.service_tickets.c.TicketTypeID.in_((1, 2, 7, 8)))
+            if submitter_id is not None:
+                ticket_conditions.append(schema.service_tickets.c.InitiatorID == submitter_id)
+            if unassigned:
+                ticket_conditions.append(schema.service_tickets.c.AssignedToID.is_(None))
+            elif assignee_id is not None:
+                ticket_conditions.append(schema.service_tickets.c.AssignedToID == assignee_id)
+            conditions.append(_view.c.ID.in_(
+                select(schema.service_tickets.c.ID).where(*ticket_conditions)
+            ))
         for column, value in (
             (cast(_view.c.TicketNumber, NVARCHAR(255)), ticket_number),
             (_view.c.TicketName, ticket_name),

@@ -5,7 +5,7 @@ import pytest
 from dotenv import dotenv_values, load_dotenv
 from PyQt6.QtWidgets import QDialog, QGroupBox, QLineEdit
 
-from app import settings_dialog
+from ui import settings_dialog
 from lib import db, settings
 from lib.db import DatabaseConnection
 

@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import IntEnum
 from typing import Any, Mapping
 
+from sqlalchemy import select
+
 from data import schema
 from data.base import ListableRepository, NameOption, PaginatedList, _procedure
 from data.user_types import UserTypes
@@ -31,6 +33,14 @@ class Users(ListableRepository):
 
 class UserList(PaginatedList):
     table = schema.users
+
+    def get_active_service_ticket_submitters(self, site_id: int) -> list[NameOption]:
+        submitters = schema.active_service_ticket_submitters
+        statement = (select(submitters.c.ID, submitters.c.DisplayName)
+                     .where(submitters.c.SiteID == site_id)
+                     .order_by(submitters.c.DisplayName, submitters.c.ID))
+        with self.engine.connect() as connection:
+            return [NameOption(row[0], row[1]) for row in connection.execute(statement)]
 
     def get_active_metrology_users(self) -> list[NameOption]:
         return self._name_options(
