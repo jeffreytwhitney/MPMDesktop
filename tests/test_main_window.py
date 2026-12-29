@@ -102,6 +102,29 @@ def test_selecting_tab_updates_status(window):
     assert widget.statusBar().currentMessage() == "Tasks"
 
 
+def test_global_actions_remain_visible_below_every_tab(window):
+    widget, _ = window
+    for index in range(widget.tabs.count()):
+        widget.tabs.setCurrentIndex(index)
+        assert widget.theme_button.isVisible()
+        assert widget.settings_button.isVisible()
+        assert widget.theme_button.y() > widget.tabs.geometry().bottom()
+        assert widget.settings_button.x() > widget.theme_button.x()
+        assert not widget.service_tickets_page.isAncestorOf(widget.theme_button)
+        assert not widget.service_tickets_page.isAncestorOf(widget.settings_button)
+
+
+def test_footer_spacing_is_compact(window):
+    widget, _ = window
+    pagination = widget.service_tickets_page.first_button
+    pagination_bottom = pagination.mapTo(widget, pagination.rect().bottomLeft()).y()
+    actions_top = widget.theme_button.mapTo(widget, widget.theme_button.rect().topLeft()).y()
+    actions_bottom = widget.theme_button.mapTo(widget, widget.theme_button.rect().bottomLeft()).y()
+    status_top = widget.statusBar().mapTo(widget, widget.statusBar().rect().topLeft()).y()
+    assert 0 <= actions_top - pagination_bottom - 1 <= 8
+    assert 0 <= status_top - actions_bottom - 1 <= 2
+
+
 def test_refresh_button_reloads_current_tab(window, ticket_database):
     widget, _ = window
     before = len(ticket_database.queries)
@@ -173,7 +196,8 @@ def test_theme_text_colors_have_readable_contrast(qapp):
 
 def test_theme_button_switches_application_palette_and_back(window, qapp, tmp_path):
     widget, _ = window
-    button = widget.service_tickets_page.theme_button
+    widget.tabs.setCurrentIndex(1)
+    button = widget.theme_button
     image = button.icon().pixmap(32, 32).toImage()
     assert button.text() == ""
     assert button.accessibleName() == "Toggle light and dark theme"
@@ -217,7 +241,7 @@ def test_window_starts_with_saved_dark_theme(qtbot, monkeypatch, ticket_database
     qtbot.addWidget(widget)
     assert widget.theme.is_dark
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
-    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to light theme"
+    assert widget.theme_button.toolTip() == "Switch to light theme"
 
 
 def test_filter_dropdown_lists_follow_theme(window, qapp):
@@ -259,10 +283,10 @@ def test_theme_save_failure_keeps_current_palette(window, monkeypatch, caplog):
     monkeypatch.setattr(main_window, "save_dark_mode", Mock(side_effect=OSError("read-only")))
     warning = Mock()
     monkeypatch.setattr(main_window.QMessageBox, "warning", warning)
-    widget.service_tickets_page.theme_button.click()
+    widget.theme_button.click()
     assert not widget.theme.is_dark
     assert not settings.get_dark_mode()
-    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to dark theme"
+    assert widget.theme_button.toolTip() == "Switch to dark theme"
     warning.assert_called_once()
     assert "Unable to save theme setting" in caplog.text
 
@@ -278,16 +302,17 @@ def test_settings_applies_saved_theme_without_reloading_data(window, monkeypatch
 
     dialog.exec.side_effect = save_and_accept
     monkeypatch.setattr(main_window, "SettingsDialog", Mock(return_value=dialog))
-    widget.service_tickets_page.settings_button.click()
+    widget.tabs.setCurrentIndex(1)
+    widget.settings_button.click()
     assert widget.theme.is_dark
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#252525"
-    assert widget.service_tickets_page.theme_button.toolTip() == "Switch to light theme"
+    assert widget.theme_button.toolTip() == "Switch to light theme"
     assert len(ticket_database.queries) == before
 
 
 def test_settings_form_reflects_theme_button_selection(window, qtbot):
     widget, _ = window
-    widget.service_tickets_page.theme_button.click()
+    widget.theme_button.click()
     dialog = main_window.SettingsDialog(widget)
     qtbot.addWidget(dialog)
     assert dialog.dark_mode_checkbox.isChecked()
@@ -306,7 +331,7 @@ def test_settings_dialog_does_not_reload_database(window, monkeypatch, result):
     monkeypatch.setattr(widget, "_load_current_user", load_user)
     monkeypatch.setattr(widget, "_load_sites", load_sites)
     monkeypatch.setattr(widget.service_tickets_page, "refresh_data", refresh)
-    widget.service_tickets_page.settings_button.click()
+    widget.settings_button.click()
     factory.assert_called_once_with(widget)
     dialog.exec.assert_called_once_with()
     load_user.assert_not_called()

@@ -22,7 +22,7 @@ from ui.pages.service_tickets import ServiceTicketsPage
 from ui.pages.tasks import TasksPage
 from ui.pages.tickets import TicketsPage
 from ui.settings_dialog import SettingsDialog
-from ui.theme import ThemeController, refresh_icon
+from ui.theme import ThemeController, refresh_icon, theme_icon
 from data.users import get_current_user, get_user_type_by_id
 from data.sites import Sites
 from lib.settings import get_dark_mode, save_dark_mode
@@ -45,8 +45,8 @@ class MainWindow(QMainWindow):
 
         container = QWidget()
         container_layout = QVBoxLayout(container)
-        container_layout.setContentsMargins(8, 8, 8, 8)
-        container_layout.setSpacing(6)
+        container_layout.setContentsMargins(8, 8, 8, 0)
+        container_layout.setSpacing(2)
 
         site_layout = QHBoxLayout()
         site_layout.addWidget(QLabel("Site:"))
@@ -66,6 +66,7 @@ class MainWindow(QMainWindow):
         self.user_details_label.setTextFormat(Qt.TextFormat.PlainText)
         site_layout.addWidget(self.user_details_label)
         container_layout.addLayout(site_layout)
+        container_layout.addSpacing(4)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -73,9 +74,6 @@ class MainWindow(QMainWindow):
         self.tabs.setMovable(False)
 
         self.service_tickets_page = ServiceTicketsPage()
-        self._update_theme_tooltip()
-        self.service_tickets_page.theme_requested.connect(self._toggle_theme)
-        self.service_tickets_page.settings_requested.connect(self._open_settings)
         self.tabs.addTab(self.service_tickets_page, "Service Tickets")
         self.tabs.addTab(TasksPage(), "Tasks")
         self.tabs.addTab(TicketsPage(), "Tickets")
@@ -83,6 +81,24 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(PreventativeMaintenancePage(), "PM's")
 
         container_layout.addWidget(self.tabs)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.theme_button = QToolButton()
+        self.theme_button.setFixedSize(28, 28)
+        self.theme_button.setIcon(theme_icon())
+        self.theme_button.setIconSize(QSize(20, 20))
+        self.theme_button.setAccessibleName("Toggle light and dark theme")
+        self.theme_button.clicked.connect(self._toggle_theme)
+        self._update_theme_tooltip()
+        actions.addWidget(self.theme_button)
+        self.settings_button = QToolButton()
+        self.settings_button.setFixedSize(28, 28)
+        self.settings_button.setText("⚙")
+        self.settings_button.setToolTip("Settings")
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.clicked.connect(self._open_settings)
+        actions.addWidget(self.settings_button)
+        container_layout.addLayout(actions)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(container)
 
@@ -117,8 +133,7 @@ class MainWindow(QMainWindow):
         self._update_theme_tooltip()
 
     def _update_theme_tooltip(self) -> None:
-        button = self.service_tickets_page.theme_button
-        button.setToolTip("Switch to light theme" if self.theme.is_dark else "Switch to dark theme")
+        self.theme_button.setToolTip("Switch to light theme" if self.theme.is_dark else "Switch to dark theme")
 
     def _open_settings(self) -> None:
         if SettingsDialog(self).exec() == QDialog.DialogCode.Accepted:

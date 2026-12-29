@@ -58,7 +58,7 @@ are reported to the caller.
 
 ## Theme and settings
 
-Use the half-light, half-dark circle in the Service Tickets footer to switch
+Use the half-light, half-dark circle below the tabs to switch
 between the application's light and dark themes. The selection is saved as
 `MPMD_DARK_MODE` in `.env` (`1` for dark, `0` for light).
 The gear button opens logging and appearance settings. Saving applies both

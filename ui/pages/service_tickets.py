@@ -1,11 +1,10 @@
 import logging
 
-from PyQt6.QtCore import QSize, QSignalBlocker, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSize, QSignalBlocker, Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -15,12 +14,10 @@ from PyQt6.QtWidgets import (
     QStyle,
     QTableWidget,
     QTableWidgetItem,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.theme import theme_icon
 from ui.dialogs.add_service_ticket import AddServiceTicketDialog
 from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
 from data.departments import DepartmentList
@@ -95,8 +92,6 @@ class FittingHeader(QHeaderView):
 
 
 class ServiceTicketsPage(QWidget):
-    theme_requested = pyqtSignal()
-    settings_requested = pyqtSignal()
     PAGE_BUTTONS = 5
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -121,7 +116,7 @@ class ServiceTicketsPage(QWidget):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(12, 12, 12, 2)
         layout.setSpacing(8)
 
         controls = QHBoxLayout()
@@ -213,10 +208,8 @@ class ServiceTicketsPage(QWidget):
             )
         layout.addWidget(self.table)
 
-        footer = QGridLayout()
-        footer.setColumnStretch(0, 1)
-        footer.setColumnStretch(2, 1)
-        footer.addWidget(QWidget(), 0, 0)
+        footer = QHBoxLayout()
+        footer.addStretch()
         pagination = QHBoxLayout()
 
         self.first_button = QPushButton("|<")
@@ -247,27 +240,8 @@ class ServiceTicketsPage(QWidget):
         pagination.addSpacing(12)
         pagination.addWidget(self.summary_label)
 
-        footer.addLayout(pagination, 0, 1, Qt.AlignmentFlag.AlignVCenter)
-        actions = QHBoxLayout()
-        actions.addStretch()
-        self.theme_button = QToolButton()
-        self.theme_button.setFixedSize(28, 28)
-        self.theme_button.setIcon(theme_icon())
-        self.theme_button.setIconSize(QSize(20, 20))
-        self.theme_button.setToolTip("Switch to dark theme")
-        self.theme_button.setAccessibleName("Toggle light and dark theme")
-        self.theme_button.clicked.connect(self.theme_requested.emit)
-        actions.addWidget(self.theme_button)
-        self.settings_button = QToolButton()
-        self.settings_button.setFixedSize(28, 28)
-        self.settings_button.setText("⚙")
-        self.settings_button.setToolTip("Settings")
-        self.settings_button.setAccessibleName("Settings")
-        self.settings_button.clicked.connect(self.settings_requested.emit)
-        actions.addWidget(self.settings_button)
-        footer.setColumnMinimumWidth(0, 62)
-        footer.setColumnMinimumWidth(2, 62)
-        footer.addLayout(actions, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+        footer.addLayout(pagination)
+        footer.addStretch()
         layout.addLayout(footer)
 
     def _add_service_ticket(self) -> None:

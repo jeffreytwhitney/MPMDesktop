@@ -501,15 +501,13 @@ def test_initial_query_and_filter_row(ticket_page, ticket_database):
     assert page.table.horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
 
 
-def test_footer_centers_pagination_and_keeps_actions_on_right(ticket_page, qtbot):
+def test_footer_centers_pagination(ticket_page, qtbot):
     page = ticket_page
 
     def check_layout():
         left = page.first_button.geometry().left()
         right = page.summary_label.geometry().right()
         assert abs((left + right) / 2 - page.width() / 2) <= 3
-        assert page.settings_button.x() > page.theme_button.x() > right
-        assert abs(page.theme_button.geometry().center().y() - page.first_button.geometry().center().y()) <= 1
 
     check_layout()
     page.resize(1400, 650)
