@@ -1,12 +1,14 @@
 """Generate email HTML using the existing database procedures and templates."""
 
 from dataclasses import dataclass
+from inspect import signature
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from data.database import get_engine
+from data.email_service_tickets import SERVICE_TICKET_EMAILS
 
 
 @dataclass(frozen=True)
@@ -48,13 +50,6 @@ _PROCEDURES.update({
     "AUTO_PESTER_ASSIGNEE_MESSAGE": _EmailProcedure("spEMAIL_GetAutoPesterAssigneeEMailMessage", ("assignee_id",)),
     "AUTO_PESTER_QE_MESSAGE": _EmailProcedure("spEMAIL_GetAutoPesterQEEMailMessage", ("qe_id",)),
     "NEW_PROGRAMMING_TICKET": _EmailProcedure("spEMAIL_GetNewProgrammingTicketEmailMessage", ("project_id",)),
-    "NEW_SERVICE_TICKET": _EmailProcedure("spEMAIL_GetNewServiceTicketEmailMessage", ("ticket_id",)),
-    "UPDATE_SERVICE_TICKET": _EmailProcedure("spEMAIL_GetUpdatedServiceTicketEmailMessage", ("ticket_id",)),
-    "ADD_SERVICE_NOTE": _EmailProcedure("spEMAIL_GetServiceTicketAddNoteEmailMessage", ("ticket_id", "note_id")),
-    "PESTER_SERVICE_ASSIGNEE": _EmailProcedure(
-        "spEMAIL_GetServiceTicketPesterAssigneeEmailMessage", ("ticket_id", "user_id"),
-        (("user_message_text", ""),),
-    ),
     "ADD_PROGRAMMING_TASK": _EmailProcedure("spEMAIL_ProgrammingTicketAddTaskEmailMessage", ("project_id", "task_id")),
     "NEW_PROG_TICKET_MODEL_REQUEST": _EmailProcedure("spEMAIL_GetNewTicketModelRequestEmail", ("project_id",)),
     "ADD_PROG_TASK_MODEL_REQUEST": _EmailProcedure("spEMAIL_GetNewTaskModelRequestEmail", ("task_id",)),
@@ -96,6 +91,15 @@ class EmailMessages:
         self._engine = engine
 
     def render(self, event: str, **parameters: Any) -> str:
+        if event in SERVICE_TICKET_EMAILS:
+            renderer = SERVICE_TICKET_EMAILS[event]
+            signature(renderer.render).bind(None, **parameters)
+            engine = self._engine if self._engine is not None else get_engine()
+            with engine.connect() as connection:
+                body = renderer(connection).render(**parameters)
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError(f"Email renderer did not generate an email body for {event}")
+            return body
         try:
             procedure = _PROCEDURES[event]
         except KeyError:

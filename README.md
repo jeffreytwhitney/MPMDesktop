@@ -23,12 +23,12 @@ as sensitive; the database values are Base64-encoded, not encrypted. Both
 
 ## Email
 
-`EmailService` renders HTML with the existing SQL Server email procedures and
-templates, then sends it through the default account in a configured **classic
-Outlook for Windows** profile. Outlook may display security prompts, and a
+`EmailService` renders HTML from database templates, then sends it through the
+default account in a configured **classic Outlook for Windows** profile. The
+four service-ticket events render locally; other mapped events still require
+their SQL Server email procedures. Outlook may display security prompts, and a
 successful `Send` means Outlook accepted the message, not that it was delivered.
-The caller supplies the subject and recipient addresses; the procedures provide
-the HTML body, not the recipients or subject. Adding a service ticket sends its
+The caller supplies the subject and recipient addresses. Adding a service ticket sends its
 notification after the ticket is saved; other ticket and task actions are not
 yet connected.
 
@@ -51,7 +51,7 @@ events use the user's database ID. Group task events also require `project_id`,
 `task_count`, and a comma-separated `task_id_list`. Optional procedure
 parameters retain their database defaults. The mapped events and their
 parameters are defined in `data\email_messages.py`; row templates are composed
-by their parent procedures, not sent independently. `GROUP_UPDATE_REQUESTED` is
+by their parent renderers, not sent independently. `GROUP_UPDATE_REQUESTED` is
 not mapped because its generator could not be established from the supplied SQL.
 Database errors, empty bodies, unresolved Outlook recipients, and send errors
 are reported to the caller.
@@ -91,8 +91,9 @@ for the selected site and service type, using the metrology machine-type mapping
 The existing database uses `CMMDownID` and `CMMDownBrokenProbeID` for both kinds
 of equipment.
 
-Save creates the ticket through `spSERVICETICKET_AddNew` and refreshes the list
-without changing its filters. The current Windows account must match an active
+Save inserts the ticket directly into `dbo.tblServiceTicket` and refreshes the list
+without changing its filters. Service-ticket updates also use direct SQL; the
+database account needs the corresponding table permissions. The current Windows account must match an active
 MPM user with an employee number for the update audit field. Cancel makes no
 changes.
 
@@ -103,8 +104,8 @@ are included only once; blank rows are ignored. The addresses are stored as a
 semicolon-separated `CarbonCopyEmailList` (up to 2,000 characters).
 
 After creation, the form calls `EmailService` with `NEW_SERVICE_TICKET` and the
-new ticket ID. `data.email_messages` renders the body using
-`spEMAIL_GetNewServiceTicketEmailMessage`; Outlook sends it to the selected
+new ticket ID. `data.email_messages` renders the body locally from the database
+template and ticket data; Outlook sends it to the selected
 site's `MetrologyEmailAddress` with the selected users on CC.
 The subject is `New Service Ticket <TicketNumber>: '<TicketName>'`, using the
 saved ticket's generated number and subject, not its internal database ID.

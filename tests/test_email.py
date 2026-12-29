@@ -17,9 +17,6 @@ def email_database():
 
 
 @pytest.mark.parametrize(("event", "procedure", "parameters"), [
-    ("NEW_SERVICE_TICKET", "spEMAIL_GetNewServiceTicketEmailMessage", {"ticket_id": 41}),
-    ("UPDATE_SERVICE_TICKET", "spEMAIL_GetUpdatedServiceTicketEmailMessage", {"ticket_id": 41}),
-    ("ADD_SERVICE_NOTE", "spEMAIL_GetServiceTicketAddNoteEmailMessage", {"ticket_id": 41, "note_id": 4}),
     ("NEW_PROGRAMMING_TICKET", "spEMAIL_GetNewProgrammingTicketEmailMessage", {"project_id": 7}),
     ("ADD_PROGRAMMING_TASK", "spEMAIL_ProgrammingTicketAddTaskEmailMessage", {"project_id": 7, "task_id": 4}),
     ("PURCHASE_ORDER_ADD", "spEMAIL_GetNewPurchaseOrderEMail", {"purchase_order_id": 5, "user_id": "0012"}),
@@ -79,9 +76,9 @@ def test_email_render_rejects_unknown_events_and_invalid_arguments(email_databas
         messages.render("NEW_SERVICE_TICKET_ROWS")
     with pytest.raises(ValueError, match="No email procedure"):
         messages.render("GROUP_UPDATE_REQUESTED")
-    with pytest.raises(TypeError, match="missing parameters"):
+    with pytest.raises(TypeError, match="missing a required keyword-only argument"):
         messages.render("NEW_SERVICE_TICKET")
-    with pytest.raises(TypeError, match="unexpected parameters"):
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
         messages.render("NEW_SERVICE_TICKET", ticket_id=1, extra=2)
     connection.execute.assert_not_called()
 
@@ -90,7 +87,7 @@ def test_email_render_rejects_unknown_events_and_invalid_arguments(email_databas
 def test_email_render_rejects_empty_results(email_database, body):
     engine, connection = email_database
     connection.execute.return_value.scalar_one.return_value = body
-    with pytest.raises(ValueError, match="did not generate"):
+    with pytest.raises(ValueError, match="template .*missing or empty"):
         EmailMessages(engine).render("NEW_SERVICE_TICKET", ticket_id=1)
 
 
@@ -99,6 +96,115 @@ def test_email_render_propagates_database_failure(email_database):
     connection.execute.side_effect = RuntimeError("database failed")
     with pytest.raises(RuntimeError, match="database failed"):
         EmailMessages(engine).render("NEW_SERVICE_TICKET", ticket_id=1)
+
+
+@pytest.fixture
+def service_email_database():
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    templates = {
+        "NEW_SERVICE_TICKET": "[SiteName]|[SITECODE]|[TicketNumber]|[CreateDate]|[TicketName]|"
+                              "[TicketType]|[DueDate]|[InitiatorName]|[TicketDescription]|"
+                              "[Department]|[TicketID]|[CMMDownRows]",
+        "NEW_SERVICE_TICKET_ROWS": "[PartNumber],[CMM],[Probe],[OperatorID],[OperatorName]",
+        "UPDATE_SERVICE_TICKET": "[UpdateDate]|[UpdateBy]|[Status]|[Assignee]|[CMMDownRows]|[LatestNote]",
+        "UPDATE_SERVICE_NOTE": "[AuthorName]:[NoteDate]:[NoteText]",
+        "ADD_SERVICE_NOTE": "[NoteText]|[CMMDownRows]",
+        "PESTER_SERVICE_ASSIGNEE": "[SenderName]|[TicketUpdateRequest]|[Status]|[MachineDownRows]",
+    }
+    ticket = {
+        "SiteID": 1, "SiteName": "Site", "TicketNumber": "ST-42", "TicketName": "Issue",
+        "ServiceType": "CMM Down", "DueDate": "01/05/27", "InitiatorFullName": "Alice",
+        "TicketDetails": "Details", "DepartmentName": "Assembly", "CreateDate": "01/01/27",
+        "TicketTypeID": 1, "CMMDownPartNumber": "PN", "MetrologyMachineName": "CMM",
+        "ProbeName": "Probe", "CMMDownOperatorID": "001", "CMMDownOperatorName": "Dana",
+        "UpdateDate": "01/02/27", "LastUpdatedByFullName": "Bob", "ServiceStatus": "Waiting",
+        "AssignedToName": "Charlie",
+    }
+    note = {"Author": "Bob", "NoteDate": "Jan 2 2027", "TaskNote": "Work started"}
+
+    def execute(statement, params):
+        sql = str(statement)
+        assert "EXEC " not in sql.upper()
+        result = Mock()
+        if "tblEMailMessageTemplate" in sql:
+            result.scalar_one_or_none.return_value = templates.get(params["event"])
+        elif "qryServiceTicketList" in sql:
+            result.mappings.return_value.one_or_none.return_value = ticket
+        elif "qryLatestServiceNote" in sql:
+            result.mappings.return_value.one_or_none.return_value = note
+        elif "qryServiceTicketNotes" in sql:
+            result.scalar_one_or_none.return_value = "New note"
+        elif "tblUser" in sql:
+            result.scalar_one_or_none.return_value = "Sender"
+        else:
+            raise AssertionError(sql)
+        return result
+
+    connection.execute.side_effect = execute
+    return engine, connection, ticket, templates, note
+
+
+@pytest.mark.parametrize("kind", [1, 7, 8])
+def test_new_service_email_renders_equipment_and_database_template(service_email_database, kind):
+    engine, connection, ticket, _, _ = service_email_database
+    ticket["TicketTypeID"] = kind
+    body = EmailMessages(engine).render("NEW_SERVICE_TICKET", ticket_id=41)
+    assert body == (
+        "Site|CR|ST-42|01/01/27|Issue|CMM Down|01/05/27|Alice|Details|Assembly|41|"
+        "PN,CMM,Probe,001,Dana"
+    )
+    assert any(call.args[1] == {"ticket_id": 41} for call in connection.execute.call_args_list)
+
+
+def test_service_email_omits_equipment_and_renders_latest_note(service_email_database):
+    engine, _, ticket, _, _ = service_email_database
+    ticket["TicketTypeID"] = 3
+    body = EmailMessages(engine).render("UPDATE_SERVICE_TICKET", ticket_id=41)
+    assert body == "01/02/27|Bob|Waiting|Charlie||Bob:Jan 2 2027:Work started"
+
+
+def test_service_email_without_notes_does_not_require_note_template(service_email_database):
+    engine, connection, _, templates, _ = service_email_database
+    del templates["UPDATE_SERVICE_NOTE"]
+    original = connection.execute.side_effect
+
+    def execute(statement, params):
+        result = original(statement, params)
+        if "qryLatestServiceNote" in str(statement):
+            result.mappings.return_value.one_or_none.return_value = None
+        return result
+
+    connection.execute.side_effect = execute
+    assert EmailMessages(engine).render("UPDATE_SERVICE_TICKET", ticket_id=41) == (
+        "01/02/27|Bob|Waiting|Charlie|PN,CMM,Probe,001,Dana|"
+    )
+
+
+def test_service_note_and_pester_use_their_own_templates(service_email_database):
+    engine, _, ticket, _, _ = service_email_database
+    messages = EmailMessages(engine)
+    assert messages.render("ADD_SERVICE_NOTE", ticket_id=41, note_id=9) == "New note|PN,CMM,Probe,001,Dana"
+    assert messages.render(
+        "PESTER_SERVICE_ASSIGNEE", ticket_id=41, user_id="123", user_message_text="Please update",
+    ) == "Sender|Please update|Waiting|PN,CMM,Probe,001,Dana"
+    ticket["TicketTypeID"] = 7
+    assert messages.render("ADD_SERVICE_NOTE", ticket_id=41, note_id=9) == "New note|"
+
+
+def test_service_email_missing_ticket_fails_without_sending(service_email_database):
+    engine, connection, _, _, _ = service_email_database
+    original = connection.execute.side_effect
+
+    def execute(statement, params):
+        result = original(statement, params)
+        if "qryServiceTicketList" in str(statement):
+            result.mappings.return_value.one_or_none.return_value = None
+        return result
+
+    connection.execute.side_effect = execute
+    with pytest.raises(ValueError, match="not found"):
+        EmailMessages(engine).render("NEW_SERVICE_TICKET", ticket_id=999)
 
 
 @pytest.fixture

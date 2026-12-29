@@ -1,13 +1,12 @@
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QDate, QPoint, Qt
 from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton
 
 from data.base import NameOption
-from data.email_messages import EmailMessages
 from data.users import UserEmailOption
 from lib.email_sender import EmailService
 from ui.dialogs.add_service_ticket import AddServiceTicketDialog
@@ -353,23 +352,20 @@ def test_notification_failure_does_not_duplicate_saved_ticket(
     assert add_ticket_dependencies.email.send.call_count == (0 if failure == "site" else 1)
 
 
-def test_ticket_email_uses_new_ticket_message_procedure(
+def test_ticket_email_renders_new_ticket_message(
         add_ticket_dialog, add_ticket_dependencies, monkeypatch):
     from ui.dialogs import add_service_ticket as module
 
-    engine = MagicMock()
-    connection = engine.connect.return_value.__enter__.return_value
-    connection.execute.return_value.scalar_one.return_value = "<p>New ticket</p>"
+    messages = Mock()
+    messages.render.return_value = "<p>New ticket</p>"
     sender = Mock()
-    service = EmailService(messages=EmailMessages(engine), sender=sender)
+    service = EmailService(messages=messages, sender=sender)
     monkeypatch.setattr(module, "EmailService", lambda: service)
     dialog = add_ticket_dialog
     dialog.ticket_type_combo.setCurrentText("Gaging")
     dialog.subject.setText("Machine issue")
     dialog._save()
-    statement, parameters = connection.execute.call_args.args
-    assert "spEMAIL_GetNewServiceTicketEmailMessage" in str(statement)
-    assert parameters == {"ticket_id": 456}
+    messages.render.assert_called_once_with("NEW_SERVICE_TICKET", ticket_id=456)
     sender.send.assert_called_once_with(
         to=["metrology@example.test"], cc=[], bcc=(),
         subject="New Service Ticket ST-2026-0042: 'Machine issue'",

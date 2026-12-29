@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -62,7 +63,7 @@ def test_paginated_user_query_compiles_for_sql_server():
 @pytest.mark.parametrize("repository_type", [
     repositories.Departments, repositories.ProgrammingTickets, repositories.Sites,
     repositories.Tasks, repositories.TaskNotes, repositories.TaskTimeEntries,
-    repositories.TaskTypes, repositories.Users, repositories.ServiceTickets,
+    repositories.TaskTypes, repositories.Users,
     repositories.ServiceTicketNotes, repositories.ServiceTypes,
 ])
 def test_writes_use_the_named_procedure_and_bound_parameters(repository_type):
@@ -83,6 +84,62 @@ def test_writes_use_the_named_procedure_and_bound_parameters(repository_type):
         assert ("@ID = @output_id OUTPUT" in sql) == spec.output_id
         assert result == (23 if action == "add" and spec.returns_id else None)
     assert engine.begin.call_count >= 1
+
+
+def test_service_ticket_insert_uses_bound_parameters_and_returns_identity():
+    engine, _, connection = fake_engine()
+    connection.execute.return_value.scalar_one.return_value = 23
+    values = dict(
+        SiteID=7, TicketName="O'Reilly", TicketDetails=None, InitiatorID=10,
+        DepartmentID=11, TicketTypeID=1, CMMDownID=12, CMMDownPartNumber="part",
+        CMMDownOperatorID="00123", CMMDownOperatorName="Operator",
+        CMMDownBrokeProbeID=13, DueDate=date(2027, 1, 5), UpdatedBy="00123",
+        CarbonCopyEmailList="a@example.test",
+    )
+    assert repositories.ServiceTickets(engine).add(**values) == 23
+    statement, params = connection.execute.call_args.args
+    sql = str(statement)
+    assert params == values
+    assert set(statement._bindparams) == set(values)
+    assert "O'Reilly" not in sql
+    assert "INSERT INTO dbo.tblServiceTicket" in sql
+    assert "CMMDownBrokenProbeID" in sql
+    assert "@CMMDownBrokeProbeID" in sql
+    assert "SCOPE_IDENTITY()" in sql
+    assert "EXEC " not in sql
+    assert "OUTPUT INSERTED" not in sql.upper()
+
+
+def test_service_ticket_update_uses_bound_parameters():
+    engine, _, connection = fake_engine()
+    values = dict(
+        TicketID=42, TicketName="O'Reilly", TicketDetails=None, AssigneeID=0,
+        StatusID=2, DueDate=date(2027, 1, 5), UpdatedBy="00123",
+    )
+    assert repositories.ServiceTickets(engine).update(**values) is None
+    statement, params = connection.execute.call_args.args
+    sql = str(statement)
+    assert params == values
+    assert set(statement._bindparams) == set(values)
+    assert "O'Reilly" not in sql
+    assert "UPDATE dbo.tblServiceTicket" in sql
+    assert "IF @AssigneeID = 0 SET @AssigneeID = NULL" in sql
+    assert "UpdateTimestamp = CURRENT_TIMESTAMP" in sql
+    assert "WHERE ID = @TicketID" in sql
+    assert "EXEC " not in sql
+
+
+def test_service_ticket_insert_rolls_back_without_identity():
+    engine, _, connection = fake_engine()
+    connection.execute.return_value.scalar_one.return_value = None
+    with pytest.raises(ValueError, match="did not return"):
+        repositories.ServiceTickets(engine).add(
+            SiteID=7, TicketName="Example", TicketDetails=None, InitiatorID=10,
+            DepartmentID=11, TicketTypeID=3, CMMDownID=None, CMMDownPartNumber=None,
+            CMMDownOperatorID=None, CMMDownOperatorName=None, CMMDownBrokeProbeID=None,
+            DueDate=date(2027, 1, 5), UpdatedBy="00123", CarbonCopyEmailList=None,
+        )
+    assert engine.begin.return_value.__exit__.call_args.args[0] is ValueError
 
 
 def test_bad_procedure_arguments_and_unsupported_writes_fail_before_connecting():
