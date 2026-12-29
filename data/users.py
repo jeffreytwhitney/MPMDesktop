@@ -21,6 +21,13 @@ class UserTypeId(IntEnum):
     CELL_LEAD = 5
 
 
+@dataclass(frozen=True)
+class UserEmailOption:
+    id: int
+    name: str | None
+    email_address: str | None
+
+
 class Users(ListableRepository):
     table = schema.users
     add_procedure = _procedure("spUSER_AddNew",
@@ -33,6 +40,20 @@ class Users(ListableRepository):
 
 class UserList(PaginatedList):
     table = schema.users
+
+    def get_active_email_users(self) -> list[UserEmailOption]:
+        statement = (
+            select(self.table.c.ID, self.table.c.DisplayName, self.table.c.EMailAddress)
+            .where(self.table.c.IsActive == 1)
+            .order_by(self.table.c.DisplayName, self.table.c.ID)
+        )
+        with self.engine.connect() as connection:
+            return [UserEmailOption(row[0], row[1], row[2]) for row in connection.execute(statement)]
+
+    def get_active_users_for_site(self, site_id: int) -> list[NameOption]:
+        return self._name_options(
+            self.table.c.DisplayName, self.table.c.SiteID == site_id, self.table.c.IsActive == 1,
+        )
 
     def get_active_service_ticket_submitters(self, site_id: int) -> list[NameOption]:
         submitters = schema.active_service_ticket_submitters

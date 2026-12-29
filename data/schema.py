@@ -65,6 +65,14 @@ service_statuses = _table("tblServiceStatus", "ID ServiceStatus IsActive")
 service_types = _table("tblServiceType", "ID ServiceType IsActive IsActiveDisplay")
 active_service_types = _table("qryActiveServiceTypes", "ID ServiceType")
 active_service_ticket_submitters = _table("qryActiveServiceTicketSubmittors", "SiteID ID DisplayName")
+metrology_machines = _table("tblMetrologyMachine", """
+    ID SiteID MetrologyMachineName IsActive MetrologyMachineTypeID
+""")
+metrology_machine_types = _table("tblMetrologyMachineType", "ID MetrologyMachineType ServiceTypeID")
+metrology_probes = _table("tblMetrologyProbes", "ID SiteID ProbeName IsActive")
+metrology_machine_type_probes = _table("tblMetrologyMachineTypeProbeXREF", """
+    ID SiteID MetrologyMachineTypeID MetrologyProbeID
+""")
 service_ticket_list = _table("qryServiceTicketList", """
     ID SiteID StatusID TicketNumber TicketName InitiatorFullName InitiatorDisplayName ServiceType
     DepartmentName MetrologyMachineName AssignedToName ServiceStatus DueDate UpdateTimestamp

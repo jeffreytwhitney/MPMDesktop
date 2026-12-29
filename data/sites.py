@@ -15,6 +15,14 @@ class Sites(ListableRepository):
     update_procedure = _procedure("spSITE_Update",
         "site_id site_name email_address_cclist metrology_email_address default_pm_assignee_id", returns_id=False)
 
+    def get_metrology_email_by_site_id(self, site_id: int) -> str:
+        statement = select(self.table.c.MetrologyEmailAddress).where(self.table.c.ID == site_id)
+        with self.engine.connect() as connection:
+            address = connection.execute(statement).scalar_one_or_none()
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError(f"Site {site_id} does not have a metrology email address.")
+        return address.strip()
+
     def list_by_name(self) -> list[dict[str, Any]]:
         with self.engine.connect() as connection:
             return [dict(row) for row in connection.execute(

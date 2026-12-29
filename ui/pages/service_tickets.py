@@ -4,12 +4,15 @@ from PyQt6.QtCore import QSize, QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -18,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.theme import theme_icon
+from ui.dialogs.add_service_ticket import AddServiceTicketDialog
 from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
 from data.service_types import ServiceTypeList
@@ -120,11 +124,16 @@ class ServiceTicketsPage(QWidget):
         layout.setSpacing(8)
 
         controls = QHBoxLayout()
+        self.add_ticket_button = QPushButton("Add Service Ticket")
+        self.add_ticket_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
+        self.add_ticket_button.setIconSize(QSize(16, 16))
+        self.add_ticket_button.clicked.connect(self._add_service_ticket)
         self.show_completed_checkbox = QCheckBox("Show Completed")
         self.show_completed_checkbox.toggled.connect(self._checkbox_filter_changed)
         self.exclude_gaging_checkbox = QCheckBox("Exclude Gaging")
         self.exclude_gaging_checkbox.toggled.connect(self._checkbox_filter_changed)
 
+        controls.addWidget(self.add_ticket_button)
         controls.addWidget(self.show_completed_checkbox)
         controls.addWidget(self.exclude_gaging_checkbox)
         controls.addStretch()
@@ -258,6 +267,19 @@ class ServiceTicketsPage(QWidget):
         footer.setColumnMinimumWidth(2, 62)
         footer.addLayout(actions, 0, 2, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(footer)
+
+    def _add_service_ticket(self) -> None:
+        try:
+            dialog = AddServiceTicketDialog(self)
+        except Exception:
+            self.logger.exception("Unable to open Add Service Ticket")
+            QMessageBox.warning(
+                self, "Add Service Ticket", "Unable to open the form. Check the log for details.",
+            )
+            return
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.current_page = 1
+            self.refresh_data()
 
     def _checkbox_filter_changed(self) -> None:
         self.current_page = 1

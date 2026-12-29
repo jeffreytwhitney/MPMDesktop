@@ -28,8 +28,9 @@ templates, then sends it through the default account in a configured **classic
 Outlook for Windows** profile. Outlook may display security prompts, and a
 successful `Send` means Outlook accepted the message, not that it was delivered.
 The caller supplies the subject and recipient addresses; the procedures provide
-the HTML body, not the recipients or subject. Sending is explicit and is not yet
-connected to ticket or task actions.
+the HTML body, not the recipients or subject. Adding a service ticket sends its
+notification after the ticket is saved; other ticket and task actions are not
+yet connected.
 
 ```python
 from lib.email_sender import EmailService
@@ -73,6 +74,44 @@ The Submitted By filter lists active submitters for the selected site using
 `dbo.qryActiveServiceTicketSubmittors`; its blank option removes the filter.
 The Ticket Type filter lists `dbo.qryActiveServiceTypes`; its blank option
 removes the type filter. Exclude Gaging still applies when a type is selected.
+
+## Adding service tickets
+
+The **Add Service Ticket** button, to the left of the Service Tickets checkboxes,
+opens a modal form in `ui\dialogs`. Choose a department, contact, due date and
+ticket type, then enter a subject and optional details (up to 2,000 characters).
+Department, Contact Name, Due Date, Ticket Type and Ticket Subject are required.
+Departments and active contacts come from the selected site.
+
+**CMM Down** adds CMM, Broken Probe, Part Number, Operator, and Operator Employee
+Number fields. The CMM, part number and both operator fields are required.
+**Contracer Down** adds Contracer and Broken Tip fields; the Contracer is required.
+Broken Probe and Broken Tip are optional. Equipment choices are active records
+for the selected site and service type, using the metrology machine-type mappings.
+The existing database uses `CMMDownID` and `CMMDownBrokenProbeID` for both kinds
+of equipment.
+
+Save creates the ticket through `spSERVICETICKET_AddNew` and refreshes the list
+without changing its filters. The current Windows account must match an active
+MPM user with an employee number for the update audit field. Cancel makes no
+changes.
+
+**Carbon Copy List**, below Ticket Details, starts with one optional dropdown of
+all active users across sites. Use **Add Person** to add rows or **Remove** to
+remove a selection. Selected users must have an email address. Duplicate addresses
+are included only once; blank rows are ignored. The addresses are stored as a
+semicolon-separated `CarbonCopyEmailList` (up to 2,000 characters).
+
+After creation, the form calls `EmailService` with `NEW_SERVICE_TICKET` and the
+new ticket ID. `data.email_messages` renders the body using
+`spEMAIL_GetNewServiceTicketEmailMessage`; Outlook sends it to the selected
+site's `MetrologyEmailAddress` with the selected users on CC.
+The subject is `New Service Ticket <TicketNumber>: '<TicketName>'`, using the
+saved ticket's generated number and subject, not its internal database ID.
+`Sites.get_metrology_email_by_site_id(site_id)` supplies that address.
+If lookup, rendering or sending fails, the form reports that the ticket was
+saved but the email could not be confirmed, then closes and refreshes the list.
+It does not create the ticket again.
 
 ## Data access
 

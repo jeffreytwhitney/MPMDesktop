@@ -1,8 +1,16 @@
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QDate, QPoint, Qt
+from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton
 
+from data.base import NameOption
+from data.email_messages import EmailMessages
+from data.users import UserEmailOption
+from lib.email_sender import EmailService
+from ui.dialogs.add_service_ticket import AddServiceTicketDialog
 from ui.pages.service_tickets import ServiceTicketsPage
 
 
@@ -10,6 +18,466 @@ def click_header(qtbot, page, index):
     header = page.table.horizontalHeader()
     x = header.sectionViewportPosition(index) + header.sectionSize(index) // 2
     qtbot.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, header.height() // 2))
+
+
+@pytest.fixture
+def add_ticket_dependencies(monkeypatch):
+    from ui.dialogs import add_service_ticket as module
+
+    state = SimpleNamespace(
+        departments=Mock(), users=Mock(), types=Mock(), machines=Mock(), probes=Mock(),
+        tickets=Mock(), sites=Mock(), email=Mock(), warning=Mock(),
+    )
+    state.departments.get_departments_for_site.return_value = [NameOption(10, "Assembly")]
+    state.users.get_active_users_for_site.return_value = [
+        NameOption(101, "Alice"), NameOption(102, "Bob"),
+    ]
+    state.users.get_active_email_users.return_value = [
+        UserEmailOption(101, "Alice", " alice@example.test "),
+        UserEmailOption(102, "Bob", "bob@example.test"),
+        UserEmailOption(103, "No Email", None),
+        UserEmailOption(104, "Same Address", "ALICE@example.test"),
+    ]
+    state.types.get_active_service_types.return_value = [
+        NameOption(1, "CMM Down"), NameOption(2, "Contracer Down"), NameOption(3, "Gaging"),
+    ]
+    state.machines.get_active_for_service_type.side_effect = lambda site, kind: [
+        NameOption(kind * 10, "CMM A" if kind == 1 else "Contracer A"),
+    ]
+    state.probes.get_active_for_service_type.side_effect = lambda site, kind: [
+        NameOption(kind * 100, "Probe A" if kind == 1 else "Tip A"),
+    ]
+    state.tickets.add.return_value = 456
+    state.tickets.get.return_value = {"TicketNumber": "ST-2026-0042", "TicketName": "Machine issue"}
+    state.sites.get_metrology_email_by_site_id.return_value = "metrology@example.test"
+    for name, instance in (
+        ("DepartmentList", state.departments), ("UserList", state.users),
+        ("ServiceTypeList", state.types), ("MetrologyMachineList", state.machines),
+        ("MetrologyProbeList", state.probes), ("ServiceTickets", state.tickets),
+        ("Sites", state.sites), ("EmailService", state.email),
+    ):
+        monkeypatch.setattr(module, name, Mock(return_value=instance))
+    monkeypatch.setattr(module, "get_site_id", lambda: 7)
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        id=101, department_id=10, is_active=1, employee_number="00123",
+    ))
+    monkeypatch.setattr(module.QMessageBox, "warning", state.warning)
+    return state
+
+
+@pytest.fixture
+def add_ticket_dialog(qtbot, add_ticket_dependencies):
+    dialog = AddServiceTicketDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    return dialog
+
+
+def test_add_ticket_base_form_and_conditional_equipment(add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    assert dialog.isModal()
+    assert dialog.department_combo.currentData() == 10
+    assert dialog.contact_combo.currentData() == 101
+    assert dialog.due_date.date() == QDate.currentDate()
+    add_ticket_dependencies.users.get_active_users_for_site.assert_called_once_with(7)
+    assert dialog.machine_combo.isHidden() and dialog.part_number.isHidden()
+    dialog.ticket_type_combo.setCurrentText("CMM Down")
+    assert not dialog.machine_combo.isHidden()
+    assert not dialog.operator_employee_number.isHidden()
+    assert dialog.machine_label.text() == "CMM:"
+    add_ticket_dependencies.machines.get_active_for_service_type.assert_called_once_with(7, 1)
+    dialog.machine_combo.setCurrentIndex(1)
+    dialog.broken_probe_combo.setCurrentIndex(1)
+    dialog.ticket_type_combo.setCurrentText("Contracer Down")
+    assert not dialog.machine_combo.isHidden()
+    assert dialog.machine_label.text() == "Contracer:"
+    assert dialog.broken_probe_label.text() == "Broken Tip:"
+    assert dialog.part_number.isHidden()
+    assert dialog.operator_name.isHidden()
+    assert dialog.operator_employee_number.isHidden()
+    assert dialog.machine_combo.currentData() is None
+    assert dialog.broken_probe_combo.currentData() is None
+    assert dialog.machine_combo.itemData(1) == 20
+    assert dialog.broken_probe_combo.itemData(1) == 200
+    add_ticket_dependencies.probes.get_active_for_service_type.assert_called_with(7, 2)
+    assert (dialog.form.getWidgetPosition(dialog.ticket_type_combo)[0]
+            < dialog.form.getWidgetPosition(dialog.machine_combo)[0]
+            < dialog.form.getWidgetPosition(dialog.subject)[0])
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    assert dialog.machine_combo.isHidden() and dialog.broken_probe_combo.isHidden()
+
+
+@pytest.mark.parametrize("ticket_type", ["CMM Down", "Contracer Down", "Gaging"])
+def test_add_ticket_saves_only_applicable_fields(
+        qtbot, add_ticket_dialog, add_ticket_dependencies, ticket_type):
+    dialog = add_ticket_dialog
+    # Leave CMM-only text populated to ensure switching types cannot persist it.
+    dialog.part_number.setText(" PN-123 ")
+    dialog.operator_name.setText(" Dana ")
+    dialog.operator_employee_number.setText(" 00456 ")
+    dialog.ticket_type_combo.setCurrentText(ticket_type)
+    if ticket_type != "Gaging":
+        dialog.machine_combo.setCurrentIndex(1)
+        dialog.broken_probe_combo.setCurrentIndex(1)
+    dialog.subject.setText(" Machine issue ")
+    dialog.details.setPlainText(" Details\nSecond line ")
+    dialog.due_date.setDate(QDate(2027, 1, 5))
+    qtbot.mouseClick(
+        dialog.buttons.button(QDialogButtonBox.StandardButton.Save), Qt.MouseButton.LeftButton,
+    )
+    cmm = ticket_type == "CMM Down"
+    equipment = ticket_type != "Gaging"
+    kind = {"CMM Down": 1, "Contracer Down": 2, "Gaging": 3}[ticket_type]
+    add_ticket_dependencies.tickets.add.assert_called_once_with(
+        SiteID=7, TicketName="Machine issue", TicketDetails="Details\nSecond line",
+        InitiatorID=101, DepartmentID=10, TicketTypeID=kind,
+        CMMDownID=kind * 10 if equipment else None,
+        CMMDownPartNumber="PN-123" if cmm else None,
+        CMMDownOperatorID="00456" if cmm else None,
+        CMMDownOperatorName="Dana" if cmm else None,
+        CMMDownBrokeProbeID=kind * 100 if equipment else None,
+        DueDate=QDate(2027, 1, 5).toPyDate(), UpdatedBy="00123", CarbonCopyEmailList=None,
+    )
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.ticket_id == 456
+    add_ticket_dependencies.sites.get_metrology_email_by_site_id.assert_called_once_with(7)
+    add_ticket_dependencies.email.send.assert_called_once_with(
+        "NEW_SERVICE_TICKET", ticket_id=456, to=["metrology@example.test"], cc=[],
+        subject="New Service Ticket ST-2026-0042: 'Machine issue'",
+    )
+
+
+@pytest.mark.parametrize("ticket_type", ["CMM Down", "Contracer Down", "Gaging"])
+def test_add_ticket_missing_required_fields_do_not_save(
+        add_ticket_dialog, add_ticket_dependencies, ticket_type):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText(ticket_type)
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_not_called()
+    warning = add_ticket_dependencies.warning.call_args.args[2]
+    assert "Ticket Subject" in warning
+    if ticket_type == "CMM Down":
+        assert "Operator Employee Number" in warning
+        assert "Part Number" in warning
+    if ticket_type == "Contracer Down":
+        assert "Contracer" in warning
+        assert "Operator" not in warning
+    assert dialog.result() == QDialog.DialogCode.Rejected
+
+
+def test_add_ticket_optional_probe_and_empty_details(add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Contracer Down")
+    dialog.machine_combo.setCurrentIndex(1)
+    dialog.subject.setText("Tip issue")
+    dialog._save()
+    values = add_ticket_dependencies.tickets.add.call_args.kwargs
+    assert values["CMMDownBrokeProbeID"] is None
+    assert values["TicketDetails"] is None
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+@pytest.mark.parametrize("ticket_type, field, label", [
+    ("Gaging", "department_combo", "Department"),
+    ("Gaging", "contact_combo", "Contact Name"),
+    ("Gaging", "due_date", "Due Date"),
+    ("Gaging", "ticket_type_combo", "Ticket Type"),
+    ("Gaging", "subject", "Ticket Subject"),
+    ("CMM Down", "machine_combo", "CMM"),
+    ("CMM Down", "part_number", "Part Number"),
+    ("CMM Down", "operator_name", "Operator"),
+    ("CMM Down", "operator_employee_number", "Operator Employee Number"),
+    ("Contracer Down", "machine_combo", "Contracer"),
+])
+def test_add_ticket_each_required_field_blocks_save(
+        add_ticket_dialog, add_ticket_dependencies, ticket_type, field, label):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText(ticket_type)
+    if ticket_type != "Gaging":
+        dialog.machine_combo.setCurrentIndex(1)
+    dialog.subject.setText("Machine issue")
+    dialog.part_number.setText("PN-123")
+    dialog.operator_name.setText("Dana")
+    dialog.operator_employee_number.setText("00456")
+    widget = getattr(dialog, field)
+    if isinstance(widget, QComboBox):
+        widget.setCurrentIndex(0)
+    elif field == "due_date":
+        widget.findChild(QLineEdit).setText("")
+    else:
+        widget.setText("   ")
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_not_called()
+    assert add_ticket_dependencies.warning.call_args.args[2] == "Required fields: " + label
+    assert dialog.result() == QDialog.DialogCode.Rejected
+
+
+@pytest.mark.parametrize("length, saved", [(2000, True), (2001, False)])
+def test_add_ticket_details_limit(add_ticket_dialog, add_ticket_dependencies, length, saved):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Issue")
+    dialog.details.setPlainText("x" * length)
+    dialog._save()
+    assert add_ticket_dependencies.tickets.add.called is saved
+    assert (dialog.result() == QDialog.DialogCode.Accepted) is saved
+    if not saved:
+        assert "2,000" in add_ticket_dependencies.warning.call_args.args[2]
+
+
+def test_add_ticket_cancel_never_writes(qtbot, add_ticket_dialog, add_ticket_dependencies):
+    qtbot.mouseClick(
+        add_ticket_dialog.buttons.button(QDialogButtonBox.StandardButton.Cancel),
+        Qt.MouseButton.LeftButton,
+    )
+    add_ticket_dependencies.tickets.add.assert_not_called()
+    assert add_ticket_dialog.result() == QDialog.DialogCode.Rejected
+
+
+def test_add_ticket_database_error_keeps_form_open(
+        add_ticket_dialog, add_ticket_dependencies, caplog):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Issue")
+    add_ticket_dependencies.tickets.add.side_effect = RuntimeError("Database unavailable")
+    dialog._save()
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert dialog.isVisible()
+    assert dialog.subject.text() == "Issue"
+    assert dialog.buttons.isEnabled()
+    assert dialog.ticket_id is None
+    assert "Unable to add service ticket" in caplog.text
+    add_ticket_dependencies.warning.assert_called_once()
+    add_ticket_dependencies.email.send.assert_not_called()
+    add_ticket_dependencies.sites.get_metrology_email_by_site_id.assert_not_called()
+
+
+def test_cc_rows_start_blank_and_can_be_added_and_removed(
+        qtbot, add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    assert len(dialog.cc_combos) == 1
+    assert dialog.cc_combos[0].currentData() is None
+    assert [dialog.cc_combos[0].itemText(i) for i in range(dialog.cc_combos[0].count())] == [
+        "", "Alice", "Bob", "No Email", "Same Address",
+    ]
+    add_ticket_dependencies.users.get_active_email_users.assert_called_once_with()
+    qtbot.mouseClick(dialog.add_cc_button, Qt.MouseButton.LeftButton)
+    assert len(dialog.cc_combos) == 2
+    first, second = dialog.cc_combos
+    first.setCurrentIndex(first.findData(101))
+    second.setCurrentIndex(second.findData(102))
+    qtbot.mouseClick(first.parentWidget().findChild(QPushButton), Qt.MouseButton.LeftButton)
+    assert dialog.cc_combos == [second]
+    qtbot.mouseClick(second.parentWidget().findChild(QPushButton), Qt.MouseButton.LeftButton)
+    assert len(dialog.cc_combos) == 1
+    assert second.currentData() is None
+
+
+def test_cc_list_is_persisted_and_sent_after_creation(qtbot, add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    for index, user_id in enumerate([101, 102, 104, None]):
+        if index:
+            qtbot.mouseClick(dialog.add_cc_button, Qt.MouseButton.LeftButton)
+        dialog.cc_combos[index].setCurrentIndex(dialog.cc_combos[index].findData(user_id))
+    calls = Mock()
+    calls.attach_mock(add_ticket_dependencies.tickets.add, "create")
+    calls.attach_mock(add_ticket_dependencies.tickets.get, "retrieve")
+    calls.attach_mock(add_ticket_dependencies.sites.get_metrology_email_by_site_id, "site_email")
+    calls.attach_mock(add_ticket_dependencies.email.send, "email")
+    dialog._save()
+    assert [call[0] for call in calls.mock_calls] == ["create", "retrieve", "site_email", "email"]
+    add_ticket_dependencies.tickets.get.assert_called_once_with(456)
+    assert add_ticket_dependencies.tickets.add.call_args.kwargs["CarbonCopyEmailList"] == (
+        "alice@example.test;bob@example.test"
+    )
+    assert add_ticket_dependencies.email.send.call_args.kwargs["cc"] == [
+        "alice@example.test", "bob@example.test",
+    ]
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_cc_user_without_email_blocks_creation(add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    dialog.cc_combos[0].setCurrentIndex(dialog.cc_combos[0].findData(103))
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_not_called()
+    add_ticket_dependencies.email.send.assert_not_called()
+    assert "No Email does not have an email address" in add_ticket_dependencies.warning.call_args.args[2]
+
+
+@pytest.mark.parametrize("length, saved", [(2000, True), (2001, False)])
+def test_cc_list_length_limit(qtbot, add_ticket_dependencies, length, saved):
+    options = []
+    for i in range(10):
+        address_length = 199 if i < 9 else length - 9 * 199 - 9
+        address = f"{i}@" + ".".join(["a" * 50, "b" * 50, "c" * 50, "d" * (address_length - 160)]) + ".test"
+        options.append(UserEmailOption(i + 1, f"Person {i}", address))
+    add_ticket_dependencies.users.get_active_email_users.return_value = options
+    dialog = AddServiceTicketDialog()
+    qtbot.addWidget(dialog)
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    for index in range(10):
+        if index:
+            dialog._add_cc_row()
+        dialog.cc_combos[index].setCurrentIndex(index + 1)
+    assert len(";".join(dialog._cc_addresses())) == length
+    dialog._save()
+    assert add_ticket_dependencies.tickets.add.called is saved
+    assert add_ticket_dependencies.email.send.called is saved
+    if not saved:
+        assert "Carbon Copy List must be 2,000" in add_ticket_dependencies.warning.call_args.args[2]
+
+
+@pytest.mark.parametrize("failure", ["site", "render", "send"])
+def test_notification_failure_does_not_duplicate_saved_ticket(
+        add_ticket_dialog, add_ticket_dependencies, caplog, failure):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    if failure == "site":
+        add_ticket_dependencies.sites.get_metrology_email_by_site_id.side_effect = ValueError("No address")
+    else:
+        add_ticket_dependencies.email.send.side_effect = RuntimeError(f"{failure} failed")
+    dialog._save()
+    assert dialog.ticket_id == 456
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert "Ticket 456 was saved" in add_ticket_dependencies.warning.call_args.args[2]
+    assert "email notification failed" in caplog.text
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_called_once()
+    assert add_ticket_dependencies.email.send.call_count == (0 if failure == "site" else 1)
+
+
+def test_ticket_email_uses_new_ticket_message_procedure(
+        add_ticket_dialog, add_ticket_dependencies, monkeypatch):
+    from ui.dialogs import add_service_ticket as module
+
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    connection.execute.return_value.scalar_one.return_value = "<p>New ticket</p>"
+    sender = Mock()
+    service = EmailService(messages=EmailMessages(engine), sender=sender)
+    monkeypatch.setattr(module, "EmailService", lambda: service)
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    dialog._save()
+    statement, parameters = connection.execute.call_args.args
+    assert "spEMAIL_GetNewServiceTicketEmailMessage" in str(statement)
+    assert parameters == {"ticket_id": 456}
+    sender.send.assert_called_once_with(
+        to=["metrology@example.test"], cc=[], bcc=(),
+        subject="New Service Ticket ST-2026-0042: 'Machine issue'",
+        html_body="<p>New ticket</p>",
+    )
+
+
+def test_ticket_email_subject_uses_saved_number_and_subject(add_ticket_dialog, add_ticket_dependencies):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Form subject")
+    add_ticket_dependencies.tickets.get.return_value = {
+        "TicketNumber": "S-9876", "TicketName": "Operator's machine",
+    }
+    dialog._save()
+    add_ticket_dependencies.tickets.get.assert_called_once_with(456)
+    assert add_ticket_dependencies.email.send.call_args.kwargs["subject"] == (
+        "New Service Ticket S-9876: 'Operator's machine'"
+    )
+
+
+@pytest.mark.parametrize("ticket", [
+    None,
+    {"TicketNumber": None, "TicketName": "Machine issue"},
+    {"TicketNumber": " ", "TicketName": "Machine issue"},
+    {"TicketNumber": "ST-42", "TicketName": None},
+])
+def test_missing_saved_ticket_subject_data_reports_notification_failure(
+        add_ticket_dialog, add_ticket_dependencies, ticket):
+    dialog = add_ticket_dialog
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    dialog.subject.setText("Machine issue")
+    add_ticket_dependencies.tickets.get.return_value = ticket
+    dialog._save()
+    add_ticket_dependencies.email.send.assert_not_called()
+    assert "Ticket 456 was saved" in add_ticket_dependencies.warning.call_args.args[2]
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_called_once()
+
+
+def test_add_ticket_equipment_failure_blocks_save_and_allows_retry(
+        add_ticket_dialog, add_ticket_dependencies, caplog):
+    dialog = add_ticket_dialog
+    add_ticket_dependencies.probes.get_active_for_service_type.side_effect = RuntimeError("Unavailable")
+    dialog.ticket_type_combo.setCurrentText("CMM Down")
+    assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
+    assert dialog.machine_combo.currentData() is None
+    dialog._save()
+    add_ticket_dependencies.tickets.add.assert_not_called()
+    assert "Unable to load service-ticket equipment" in caplog.text
+    dialog.ticket_type_combo.setCurrentText("Gaging")
+    assert dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
+    add_ticket_dependencies.probes.get_active_for_service_type.side_effect = None
+    add_ticket_dependencies.probes.get_active_for_service_type.return_value = [NameOption(100, "Probe")]
+    dialog.ticket_type_combo.setCurrentText("CMM Down")
+    assert dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
+    assert dialog.broken_probe_combo.itemData(1) == 100
+
+
+@pytest.mark.parametrize("user", [
+    None,
+    SimpleNamespace(is_active=0, employee_number="00123"),
+    SimpleNamespace(is_active=1, employee_number=""),
+])
+def test_add_ticket_requires_current_audit_user(add_ticket_dependencies, monkeypatch, user):
+    from ui.dialogs import add_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: user)
+    with pytest.raises(ValueError, match="active current user"):
+        AddServiceTicketDialog()
+    add_ticket_dependencies.tickets.add.assert_not_called()
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_add_ticket_button_opens_dialog_and_refreshes_only_after_save(
+        qtbot, ticket_page, ticket_database, monkeypatch, accepted):
+    from ui.pages import service_tickets as module
+
+    page = ticket_page
+    page.go_to_page(2)
+    page.ticket_name_filter.setText("existing filter")
+    page.refresh_data()
+    before = len(ticket_database.queries)
+    dialog = Mock()
+    dialog.exec.return_value = QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(module, "AddServiceTicketDialog", factory)
+    assert not page.add_ticket_button.icon().isNull()
+    assert page.add_ticket_button.geometry().right() < page.show_completed_checkbox.geometry().left()
+    qtbot.mouseClick(page.add_ticket_button, Qt.MouseButton.LeftButton)
+    factory.assert_called_once_with(page)
+    dialog.exec.assert_called_once_with()
+    assert len(ticket_database.queries) == before + int(accepted)
+    assert page.ticket_name_filter.text() == "existing filter"
+    if accepted:
+        assert page.current_page == 1
+
+
+def test_add_ticket_load_error_is_reported(ticket_page, monkeypatch, caplog):
+    from ui.pages import service_tickets as module
+
+    monkeypatch.setattr(module, "AddServiceTicketDialog", Mock(side_effect=RuntimeError("Unavailable")))
+    warning = Mock()
+    monkeypatch.setattr(module.QMessageBox, "warning", warning)
+    ticket_page._add_service_ticket()
+    warning.assert_called_once()
+    assert "Unable to open Add Service Ticket" in caplog.text
 
 
 def test_initial_query_and_filter_row(ticket_page, ticket_database):
