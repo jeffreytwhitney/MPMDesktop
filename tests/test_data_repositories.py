@@ -64,7 +64,7 @@ def test_paginated_user_query_compiles_for_sql_server():
     repositories.Departments, repositories.ProgrammingTickets, repositories.Sites,
     repositories.Tasks, repositories.TaskNotes, repositories.TaskTimeEntries,
     repositories.TaskTypes, repositories.Users,
-    repositories.ServiceTicketNotes, repositories.ServiceTypes,
+    repositories.ServiceTypes,
 ])
 def test_writes_use_the_named_procedure_and_bound_parameters(repository_type):
     engine, _, connection = fake_engine()
@@ -127,6 +127,28 @@ def test_service_ticket_update_uses_bound_parameters():
     assert "UpdateTimestamp = CURRENT_TIMESTAMP" in sql
     assert "WHERE ID = @TicketID" in sql
     assert "EXEC " not in sql
+
+
+def test_service_ticket_notes_use_straight_sql_with_bound_parameters():
+    engine, _, connection = fake_engine()
+    connection.execute.return_value.scalar_one.return_value = 23
+    values = dict(ticket_id=42, task_note="O'Reilly", update_employee_number="00123")
+    assert repositories.ServiceTicketNotes(engine).add(**values) == 23
+    statement, params = connection.execute.call_args.args
+    assert params == values
+    assert set(statement._bindparams) == set(values)
+    assert "INSERT INTO dbo.tblServiceNotes" in str(statement)
+    assert "EXEC " not in str(statement)
+
+    repositories.ServiceTickets(engine).update(
+        TicketID=42, TicketName="Name", TicketDetails=None, AssigneeID=1,
+        StatusID=5, DueDate=date(2027, 1, 5), UpdatedBy="00123", StatusNote="O'Reilly",
+    )
+    statement, params = connection.execute.call_args.args
+    assert params == values
+    assert set(statement._bindparams) == set(values)
+    assert "INSERT INTO dbo.tblServiceNotes" in str(statement)
+    assert "EXEC " not in str(statement)
 
 
 def test_service_ticket_insert_rolls_back_without_identity():

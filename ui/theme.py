@@ -5,7 +5,9 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QComboBox
 
 
-def _palette(colors: dict[QPalette.ColorRole, str], disabled_text: str) -> QPalette:
+def _palette(
+    colors: dict[QPalette.ColorRole, str], disabled_text: str, disabled_background: str,
+) -> QPalette:
     palette = QPalette()
     for role, color in colors.items():
         palette.setColor(role, QColor(color))
@@ -14,7 +16,22 @@ def _palette(colors: dict[QPalette.ColorRole, str], disabled_text: str) -> QPale
         QPalette.ColorRole.ButtonText, QPalette.ColorRole.PlaceholderText,
     ):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(disabled_text))
+    for role in (QPalette.ColorRole.Base, QPalette.ColorRole.Button):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(disabled_background))
     return palette
+
+
+def _read_only_style(palette: QPalette) -> str:
+    """Give read-only text fields the disabled look; a palette alone can't target them."""
+    disabled = QPalette.ColorGroup.Disabled
+    background = palette.color(disabled, QPalette.ColorRole.Base).name()
+    text = palette.color(disabled, QPalette.ColorRole.Text).name()
+    border = palette.color(QPalette.ColorRole.Mid).name()
+    return (
+        "QLineEdit:read-only, QPlainTextEdit:read-only, QTextEdit:read-only {"
+        f" background-color: {background}; color: {text};"
+        f" border: 1px solid {border}; border-radius: 2px; padding: 1px; }}"
+    )
 
 
 _LIGHT_COLORS = {
@@ -109,8 +126,8 @@ class ThemeController:
     def __init__(self, app: QApplication, *, is_dark: bool = False):
         self.app = app
         self.app.setStyle("Fusion")
-        self.light_palette = _palette(_LIGHT_COLORS, "#696e74")
-        self.dark_palette = _palette(_DARK_COLORS, "#a3a3a3")
+        self.light_palette = _palette(_LIGHT_COLORS, "#696e74", "#dde0e4")
+        self.dark_palette = _palette(_DARK_COLORS, "#a3a3a3", "#404040")
         self.set_dark(is_dark)
 
     def toggle(self) -> None:
@@ -125,6 +142,7 @@ class ThemeController:
             # Fusion derives the native checkbox outline from the Window color.
             checkbox_palette.setColor(QPalette.ColorRole.Window, QColor("#9099a3"))
         self.app.setPalette(checkbox_palette, "QCheckBox")
+        self.app.setStyleSheet(_read_only_style(palette))
         for widget in self.app.allWidgets():
             if isinstance(widget, QComboBox):
                 widget.setPalette(palette)

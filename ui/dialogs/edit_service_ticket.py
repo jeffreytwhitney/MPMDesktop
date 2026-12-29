@@ -75,7 +75,7 @@ class EditServiceTicketDialog(QDialog):
         self.is_closed = _is_closed(status_name)
         self.setWindowTitle(f"Edit Service Ticket {self.ticket.get('TicketNumber') or ''}".strip())
         self.setModal(True)
-        self.setMinimumSize(760, 700)
+        self.setMinimumWidth(760)
         layout = QVBoxLayout(self)
 
         form = QFormLayout()
@@ -151,19 +151,19 @@ class EditServiceTicketDialog(QDialog):
         self.add_note_button.clicked.connect(self._add_note)
         layout.addWidget(self.add_note_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        self.note_history = self._history_table(["Author", "Create Date", "Note"])
-        self.note_history.setMaximumHeight(180)
-        self._fill_note_history()
-        note_section, self.note_history = self._collapsible_section("Note History", self.note_history)
-        layout.addWidget(note_section)
-
-        self.ticket_history = self._history_table(["Field Name", "From", "To", "On", "By"])
-        self.ticket_history.setMaximumHeight(180)
-        self._fill_ticket_history()
-        history_section, self.ticket_history = self._collapsible_section(
-            "Ticket History", self.ticket_history,
+        self.note_history = self._history_table(
+            [("Author", 130), ("Create Date", 140), ("Note", 440)],
         )
-        layout.addWidget(history_section)
+        self._fill_note_history()
+        layout.addWidget(self._collapsible_section("Note History", self.note_history))
+
+        self.ticket_history = self._history_table(
+            [("Field Name", 120), ("From", 140), ("To", 140), ("On", 140), ("By", 130)],
+        )
+        self._fill_ticket_history()
+        layout.addWidget(self._collapsible_section("Ticket History", self.ticket_history))
+        # Any extra height from manual resizing goes here rather than between fields.
+        layout.addStretch()
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save,
@@ -185,6 +185,8 @@ class EditServiceTicketDialog(QDialog):
             self.add_note_button.setEnabled(False)
             self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
 
+        self.resize(self.minimumWidth(), layout.sizeHint().height())
+
     @staticmethod
     def _readonly(value: Any) -> QLineEdit:
         field = QLineEdit("" if value is None else str(value))
@@ -204,37 +206,53 @@ class EditServiceTicketDialog(QDialog):
         return "" if value is None else str(value)
 
     @staticmethod
-    def _history_table(headers: list[str]) -> QTableWidget:
-        table = QTableWidget(0, len(headers))
-        table.setHorizontalHeaderLabels(headers)
+    def _history_table(columns: list[tuple[str, int]]) -> QTableWidget:
+        table = QTableWidget(0, len(columns))
+        table.setHorizontalHeaderLabels([header for header, _ in columns])
+        for column, (_, width) in enumerate(columns):
+            table.setColumnWidth(column, width)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setAlternatingRowColors(True)
         table.setWordWrap(True)
+        table.setFixedHeight(180)
+        table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         table.verticalHeader().setVisible(False)
         table.horizontalHeader().setStretchLastSection(True)
         return table
 
-    @staticmethod
-    def _collapsible_section(title: str, table: QTableWidget) -> tuple[QWidget, QTableWidget]:
+    def _collapsible_section(self, title: str, table: QTableWidget) -> QWidget:
         section = QWidget()
         layout = QVBoxLayout(section)
         layout.setContentsMargins(0, 0, 0, 0)
         toggle = QToolButton()
         toggle.setText(title)
         toggle.setCheckable(True)
-        toggle.setChecked(True)
         toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        toggle.setArrowType(Qt.ArrowType.DownArrow)
-        toggle.toggled.connect(table.setVisible)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
         toggle.toggled.connect(
-            lambda expanded: toggle.setArrowType(
-                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow,
-            ),
+            lambda expanded: self._set_section_expanded(toggle, table, expanded),
         )
         layout.addWidget(toggle)
         layout.addWidget(table)
-        return section, table
+        table.hide()
+        return section
+
+    def _set_section_expanded(self, toggle: QToolButton, table: QTableWidget, expanded: bool) -> None:
+        toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        section_layout = table.parentWidget().layout()
+        delta = table.minimumHeight() + section_layout.spacing()
+        height = self.height() + (delta if expanded else -delta)
+        table.setVisible(expanded)
+        # Update the minimum size now, or it would block the dialog from shrinking.
+        section_layout.activate()
+        self.layout().activate()
+        self.resize(self.width(), height)
+        screen = self.screen()
+        if expanded and self.isVisible() and screen is not None:
+            overflow = self.frameGeometry().bottom() - screen.availableGeometry().bottom()
+            if overflow > 0:
+                self.move(self.x(), max(screen.availableGeometry().top(), self.y() - overflow))
 
     def _fill_note_history(self) -> None:
         notes = ServiceTickets().get_notes(self.ticket_id)
@@ -278,12 +296,21 @@ class EditServiceTicketDialog(QDialog):
                 task_note=dialog.note.toPlainText().strip(),
                 update_employee_number=self.current_user.employee_number,
             )
-            self._fill_note_history()
         except Exception:
             self.logger.exception("Unable to add a note to service ticket %s", self.ticket_id)
             QMessageBox.warning(
                 self, "Add Service Ticket Note", "Unable to save the note. Check the log for details.",
             )
+        else:
+            # A failed reload must not look like a failed save, or the note gets added twice.
+            try:
+                self._fill_note_history()
+                self.note_history.scrollToTop()
+            except Exception:
+                self.logger.exception("Unable to reload notes for service ticket %s", self.ticket_id)
+                QMessageBox.warning(
+                    self, "Add Service Ticket Note", "The note was saved, but the history could not be reloaded.",
+                )
         finally:
             self.add_note_button.setEnabled(not self.is_closed and self.is_metrology_user)
 

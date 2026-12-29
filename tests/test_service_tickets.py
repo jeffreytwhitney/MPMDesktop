@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QDate, QPoint, Qt
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton
+from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton, QToolButton
 
 from data.base import NameOption
 from data.users import UserEmailOption
@@ -785,6 +785,26 @@ def edit_ticket_dialog(qtbot, edit_ticket_dependencies):
     return dialog
 
 
+def test_edit_ticket_history_sections_resize_dialog(qtbot, edit_ticket_dialog):
+    dialog = edit_ticket_dialog
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    tables = (dialog.note_history, dialog.ticket_history)
+    assert all(table.isHidden() for table in tables)
+    collapsed = dialog.height()
+    subject_top = dialog.subject.y()
+    toggles = [button for button in dialog.findChildren(QToolButton) if button.isCheckable()]
+    for table, toggle in zip(tables, toggles, strict=True):
+        before = dialog.height()
+        toggle.click()
+        assert not table.isHidden()
+        assert dialog.height() - before >= table.height()
+    assert dialog.subject.y() == subject_top
+    for toggle in toggles:
+        toggle.click()
+    assert dialog.height() == collapsed
+
+
 def test_edit_ticket_permissions_and_readonly_fields(edit_ticket_dialog):
     dialog = edit_ticket_dialog
     assert dialog.ticket_number.isReadOnly()
@@ -837,6 +857,22 @@ def test_edit_ticket_requires_assignee_when_changing_status(
     edit_ticket_dependencies.warning.assert_called_once()
     assert "assignee is required" in edit_ticket_dependencies.warning.call_args.args[2]
     edit_ticket_dependencies.tickets.update.assert_not_called()
+
+
+def test_edit_ticket_add_note_refreshes_note_history(
+        edit_ticket_dialog, edit_ticket_dependencies, monkeypatch):
+    from ui.dialogs import edit_service_ticket as module
+
+    prompt = Mock()
+    prompt.exec.return_value = QDialog.DialogCode.Accepted
+    prompt.note.toPlainText.return_value = "New note"
+    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    edit_ticket_dependencies.tickets.get_notes.return_value = [{"TaskNote": "New note"}]
+    edit_ticket_dialog.add_note_button.click()
+    edit_ticket_dependencies.notes.add.assert_called_once_with(
+        ticket_id=42, task_note="New note", update_employee_number="00123",
+    )
+    assert edit_ticket_dialog.note_history.item(0, 2).text() == "New note"
 
 
 def test_edit_ticket_prompts_optional_completion_note(

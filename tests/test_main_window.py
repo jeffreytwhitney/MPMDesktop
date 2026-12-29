@@ -14,7 +14,9 @@ from lib import settings
 def restore_application_appearance(qapp):
     style = qapp.style().objectName()
     palette = QPalette(qapp.palette())
+    style_sheet = qapp.styleSheet()
     yield
+    qapp.setStyleSheet(style_sheet)
     qapp.setStyle(style)
     qapp.setPalette(palette)
 
@@ -143,9 +145,10 @@ def test_theme_starts_light_with_a_dark_system_palette(qapp):
     theme = ThemeController(qapp)
 
     assert not theme.is_dark
-    assert qapp.style().objectName().lower() == "fusion"
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
     assert qapp.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
+    qapp.setStyleSheet("")  # A stylesheet wraps the base style and hides its name.
+    assert qapp.style().objectName().lower() == "fusion"
 
 
 def test_theme_text_colors_have_readable_contrast(qapp):

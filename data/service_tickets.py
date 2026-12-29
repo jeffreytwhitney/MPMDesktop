@@ -8,6 +8,7 @@ from sqlalchemy import NVARCHAR, cast, func, select, text
 
 from data import schema
 from data.base import Repository
+from data.service_ticket_notes import add_status_note
 
 _view = schema.service_ticket_list
 _columns = (
@@ -178,12 +179,7 @@ class ServiceTickets(Repository):
             connection.execute(_update_ticket, values).close()
             if StatusNote:
                 connection.execute(
-                    text("""
-                        EXEC dbo.spSERVICETICKET_AddStatusNote
-                            @ticket_id = :ticket_id,
-                            @task_note = :task_note,
-                            @update_employee_number = :update_employee_number
-                    """),
+                    add_status_note,
                     {
                         "ticket_id": TicketID,
                         "task_note": StatusNote,
