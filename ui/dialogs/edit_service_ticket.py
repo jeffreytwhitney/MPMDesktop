@@ -1,0 +1,353 @@
+"""Modal form for editing an existing service ticket."""
+
+import logging
+from datetime import date, datetime
+from typing import Any
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QStandardItemModel
+from PyQt6.QtWidgets import (
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
+    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QToolButton,
+    QVBoxLayout, QWidget,
+)
+
+from data.base import NameOption
+from data.service_statuses import ServiceStatusList
+from data.service_ticket_notes import ServiceTicketNotes
+from data.service_tickets import ServiceTickets
+from data.users import UserList, UserTypeId, get_current_user
+
+
+def _status_key(value: str | None) -> str:
+    return (value or "").strip().casefold()
+
+
+def _is_closed(status: str | None) -> bool:
+    return _status_key(status) in {"complete", "completed", "closed", "cancelled", "canceled"}
+
+
+class TicketTextDialog(QDialog):
+    def __init__(self, title: str, label: str, *, required: bool, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.required = required
+        self.setWindowTitle(title)
+        self.setModal(True)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(label))
+        self.note = QPlainTextEdit()
+        self.note.setMinimumSize(440, 150)
+        self.note.setPlaceholderText(label)
+        layout.addWidget(self.note)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save,
+        )
+        self.buttons.accepted.connect(self._accept_if_valid)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+    def _accept_if_valid(self) -> None:
+        if self.required and not self.note.toPlainText().strip():
+            QMessageBox.warning(self, self.windowTitle(), "A reason is required.")
+            return
+        self.accept()
+
+
+class EditServiceTicketDialog(QDialog):
+    def __init__(self, ticket_id: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.logger = logging.getLogger("MPMDesktop.EditServiceTicket")
+        self.ticket_id = ticket_id
+        self.current_user = get_current_user()
+        if (self.current_user is None or self.current_user.is_active != 1
+                or not self.current_user.employee_number
+                or not self.current_user.employee_number.strip()):
+            raise ValueError("An active current user with an employee number is required to edit tickets.")
+        self.is_metrology_user = self.current_user.user_type_id in (
+            int(UserTypeId.METROLOGY_PROGRAMMER),
+            int(UserTypeId.METROLOGY_CALIBRATION_TECHNICIAN),
+        )
+        self.ticket = ServiceTickets().get_edit_record(ticket_id)
+        if self.ticket is None:
+            raise ValueError(f"Service ticket {ticket_id} does not exist.")
+
+        status_name = self.ticket.get("ServiceStatus")
+        self.is_closed = _is_closed(status_name)
+        self.setWindowTitle(f"Edit Service Ticket {self.ticket.get('TicketNumber') or ''}".strip())
+        self.setModal(True)
+        self.setMinimumSize(760, 700)
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        layout.addLayout(form)
+        self.ticket_number = self._readonly(self.ticket.get("TicketNumber"))
+        self.department = self._readonly(self.ticket.get("DepartmentName"))
+        self.contact = self._readonly(
+            self.ticket.get("InitiatorFullName") or self.ticket.get("InitiatorDisplayName"),
+        )
+        self.cc_list = self._readonly(self.ticket.get("CarbonCopyEmailList"))
+        self.due_date = self._readonly(self._format_date(self.ticket.get("DueDate")))
+        self.ticket_type = self._readonly(self.ticket.get("ServiceType"))
+        form.addRow("Ticket Number:", self.ticket_number)
+        form.addRow("Department:", self.department)
+        form.addRow("Contact Name:", self.contact)
+        form.addRow("Carbon Copy Email List:", self.cc_list)
+        form.addRow("Due Date:", self.due_date)
+        form.addRow("Ticket Type:", self.ticket_type)
+
+        ticket_type = _status_key(self.ticket.get("ServiceType"))
+        if ticket_type in {"cmm down", "contracer down"}:
+            machine_label = "Contracer:" if ticket_type == "contracer down" else "Machine Name:"
+            probe_label = "Broken Tip:" if ticket_type == "contracer down" else "Broken Probe:"
+            form.addRow(machine_label, self._readonly(self.ticket.get("MetrologyMachineName")))
+            form.addRow(probe_label, self._readonly(self.ticket.get("ProbeName")))
+        if ticket_type == "cmm down":
+            form.addRow("Part Number:", self._readonly(self.ticket.get("CMMDownPartNumber")))
+            form.addRow("Operator:", self._readonly(self.ticket.get("CMMDownOperatorName")))
+            form.addRow("Operator Employee Number:", self._readonly(self.ticket.get("CMMDownOperatorID")))
+
+        self.subject = QLineEdit(str(self.ticket.get("TicketName") or ""))
+        self.subject.setMaxLength(500)
+        self.details = QPlainTextEdit(str(self.ticket.get("TicketDetails") or ""))
+        self.details.setMaximumHeight(120)
+        form.addRow("Ticket Subject:", self.subject)
+        form.addRow("Ticket Details:", self.details)
+
+        self.status_combo = QComboBox()
+        self.status_combo.setModel(QStandardItemModel(self.status_combo))
+        statuses = ServiceStatusList().get_active_service_statuses()
+        current_status_id = self.ticket.get("StatusID")
+        current_status_key = _status_key(status_name)
+        status_options = list(statuses)
+        if not any(option.id == current_status_id for option in status_options):
+            status_options.append(NameOption(current_status_id, status_name))
+        for option in status_options:
+            if (current_status_key in {"work in progress", "waiting"}
+                    and _status_key(option.name) == "awaiting dispatch"):
+                continue
+            self.status_combo.addItem(option.name or "", option.id)
+        selected_status = self.status_combo.findData(current_status_id)
+        if selected_status >= 0:
+            self.status_combo.setCurrentIndex(selected_status)
+
+        self.assignee_combo = QComboBox()
+        assignees = UserList().get_active_metrology_users()
+        assigned_id = self.ticket.get("AssignedToID")
+        if assigned_id is None:
+            self.assignee_combo.addItem("", None)
+        if not any(option.id == assigned_id for option in assignees) and assigned_id is not None:
+            assignees.append(NameOption(assigned_id, self.ticket.get("AssignedToName")))
+        for option in assignees:
+            self.assignee_combo.addItem(option.name or "", option.id)
+        selected_assignee = self.assignee_combo.findData(assigned_id)
+        if selected_assignee >= 0:
+            self.assignee_combo.setCurrentIndex(selected_assignee)
+
+        form.addRow("Status:", self.status_combo)
+        form.addRow("Assignee:", self.assignee_combo)
+
+        self.add_note_button = QPushButton("Add Note")
+        self.add_note_button.clicked.connect(self._add_note)
+        layout.addWidget(self.add_note_button, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.note_history = self._history_table(["Author", "Create Date", "Note"])
+        self.note_history.setMaximumHeight(180)
+        self._fill_note_history()
+        note_section, self.note_history = self._collapsible_section("Note History", self.note_history)
+        layout.addWidget(note_section)
+
+        self.ticket_history = self._history_table(["Field Name", "From", "To", "On", "By"])
+        self.ticket_history.setMaximumHeight(180)
+        self._fill_ticket_history()
+        history_section, self.ticket_history = self._collapsible_section(
+            "Ticket History", self.ticket_history,
+        )
+        layout.addWidget(history_section)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save,
+        )
+        self.buttons.accepted.connect(self._save)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        if not self.is_metrology_user:
+            self.status_combo.setEnabled(False)
+            self.assignee_combo.setEnabled(False)
+            self.add_note_button.setEnabled(False)
+            self.add_note_button.setToolTip("Only metrology users can add service-ticket notes.")
+        if self.is_closed:
+            self.subject.setReadOnly(True)
+            self.details.setReadOnly(True)
+            self.status_combo.setEnabled(False)
+            self.assignee_combo.setEnabled(False)
+            self.add_note_button.setEnabled(False)
+            self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
+
+    @staticmethod
+    def _readonly(value: Any) -> QLineEdit:
+        field = QLineEdit("" if value is None else str(value))
+        field.setReadOnly(True)
+        return field
+
+    @staticmethod
+    def _format_date(value: Any) -> str:
+        if isinstance(value, (date, datetime)):
+            return value.strftime("%m/%d/%Y")
+        return "" if value is None else str(value)
+
+    @staticmethod
+    def _format_datetime(value: Any) -> str:
+        if isinstance(value, (date, datetime)):
+            return value.strftime("%m/%d/%Y %I:%M %p")
+        return "" if value is None else str(value)
+
+    @staticmethod
+    def _history_table(headers: list[str]) -> QTableWidget:
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.setAlternatingRowColors(True)
+        table.setWordWrap(True)
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setStretchLastSection(True)
+        return table
+
+    @staticmethod
+    def _collapsible_section(title: str, table: QTableWidget) -> tuple[QWidget, QTableWidget]:
+        section = QWidget()
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        toggle = QToolButton()
+        toggle.setText(title)
+        toggle.setCheckable(True)
+        toggle.setChecked(True)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setArrowType(Qt.ArrowType.DownArrow)
+        toggle.toggled.connect(table.setVisible)
+        toggle.toggled.connect(
+            lambda expanded: toggle.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow,
+            ),
+        )
+        layout.addWidget(toggle)
+        layout.addWidget(table)
+        return section, table
+
+    def _fill_note_history(self) -> None:
+        notes = ServiceTickets().get_notes(self.ticket_id)
+        self.note_history.setRowCount(len(notes))
+        for row, note in enumerate(notes):
+            author = note.get("Author") or note.get("AuthorDisplayName") or ""
+            values = (
+                author,
+                self._format_datetime(note.get("CreatedTimestamp")),
+                note.get("TaskNote") or "",
+            )
+            for column, value in enumerate(values):
+                self.note_history.setItem(row, column, QTableWidgetItem(str(value)))
+        self.note_history.resizeRowsToContents()
+
+    def _fill_ticket_history(self) -> None:
+        history = ServiceTickets().get_history(self.ticket_id)
+        self.ticket_history.setRowCount(len(history))
+        for row, item in enumerate(history):
+            values = (
+                item.get("FieldName") or "",
+                item.get("ValueFrom") or "",
+                item.get("ValueTo") or "",
+                self._format_datetime(item.get("CreatedDateStamp")),
+                item.get("UpdateByName") or "",
+            )
+            for column, value in enumerate(values):
+                self.ticket_history.setItem(row, column, QTableWidgetItem(str(value)))
+        self.ticket_history.resizeRowsToContents()
+
+    def _add_note(self) -> None:
+        if self.is_closed:
+            return
+        dialog = TicketTextDialog("Add Service Ticket Note", "Note:", required=True, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.add_note_button.setEnabled(False)
+        try:
+            ServiceTicketNotes().add(
+                ticket_id=self.ticket_id,
+                task_note=dialog.note.toPlainText().strip(),
+                update_employee_number=self.current_user.employee_number,
+            )
+            self._fill_note_history()
+        except Exception:
+            self.logger.exception("Unable to add a note to service ticket %s", self.ticket_id)
+            QMessageBox.warning(
+                self, "Add Service Ticket Note", "Unable to save the note. Check the log for details.",
+            )
+        finally:
+            self.add_note_button.setEnabled(not self.is_closed and self.is_metrology_user)
+
+    def _save(self) -> None:
+        if self.is_closed:
+            return
+        subject = self.subject.text().strip()
+        details = self.details.toPlainText().strip()
+        if not subject:
+            QMessageBox.warning(self, "Edit Service Ticket", "Ticket Subject is required.")
+            return
+        if len(details) > 2000:
+            QMessageBox.warning(self, "Edit Service Ticket", "Ticket Details must be 2,000 characters or fewer.")
+            return
+
+        status_id = self.status_combo.currentData()
+        status_name = self.status_combo.currentText().strip()
+        assignee_id = self.assignee_combo.currentData()
+        if _status_key(status_name) != "awaiting dispatch" and assignee_id is None:
+            if status_id != self.ticket.get("StatusID"):
+                QMessageBox.warning(self, "Edit Service Ticket", "An assignee is required for this status.")
+                return
+        if self.ticket.get("AssignedToID") is not None and assignee_id is None:
+            QMessageBox.warning(self, "Edit Service Ticket", "An assigned ticket cannot be unassigned.")
+            return
+        original_status = _status_key(self.ticket.get("ServiceStatus"))
+        if (original_status in {"work in progress", "waiting"}
+                and _status_key(status_name) == "awaiting dispatch"):
+            QMessageBox.warning(
+                self, "Edit Service Ticket",
+                "A ticket in Work In Progress or Waiting cannot return to Awaiting Dispatch.",
+            )
+            return
+
+        status_note = None
+        if _is_closed(status_name) and _status_key(status_name) != original_status:
+            is_cancellation = _status_key(status_name) in {"cancelled", "canceled"}
+            prompt = TicketTextDialog(
+                "Add Cancellation Reason" if is_cancellation else "Add Completion Note",
+                "Reason:" if is_cancellation else "Note:",
+                required=is_cancellation,
+                parent=self,
+            )
+            if prompt.exec() != QDialog.DialogCode.Accepted:
+                return
+            status_note = prompt.note.toPlainText().strip() or None
+
+        self.buttons.setEnabled(False)
+        try:
+            ServiceTickets().update(
+                TicketID=self.ticket_id,
+                TicketName=subject,
+                TicketDetails=details or None,
+                AssigneeID=assignee_id,
+                StatusID=status_id,
+                DueDate=self.ticket["DueDate"],
+                UpdatedBy=self.current_user.employee_number,
+                StatusNote=status_note,
+            )
+        except Exception:
+            self.logger.exception("Unable to update service ticket %s", self.ticket_id)
+            QMessageBox.warning(
+                self, "Edit Service Ticket", "Unable to save the ticket. Check the log for details.",
+            )
+            self.buttons.setEnabled(True)
+            return
+        self.accept()

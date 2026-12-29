@@ -100,6 +100,40 @@ def test_selecting_tab_updates_status(window):
     assert widget.statusBar().currentMessage() == "Tasks"
 
 
+def test_refresh_button_reloads_current_tab(window, ticket_database):
+    widget, _ = window
+    before = len(ticket_database.queries)
+    widget.refresh_button.click()
+    assert len(ticket_database.queries) == before + 1
+    widget.tabs.setCurrentIndex(1)
+    widget.refresh_button.click()
+    assert len(ticket_database.queries) == before + 1
+
+
+def test_returning_to_tab_or_application_refreshes_unless_dialog_open(window, qtbot, ticket_database):
+    widget, _ = window
+    active = main_window.Qt.ApplicationState.ApplicationActive
+    inactive = main_window.Qt.ApplicationState.ApplicationInactive
+    before = len(ticket_database.queries)
+    widget._on_application_state_changed(active)
+    widget.tabs.setCurrentIndex(1)
+    widget._on_application_state_changed(inactive)
+    widget._on_application_state_changed(active)
+    assert len(ticket_database.queries) == before
+    widget.tabs.setCurrentIndex(0)
+    assert len(ticket_database.queries) == before + 1
+    widget._on_application_state_changed(inactive)
+    widget._on_application_state_changed(active)
+    assert len(ticket_database.queries) == before + 2
+
+    dialog = QDialog(widget)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    widget._on_application_state_changed(inactive)
+    widget._on_application_state_changed(active)
+    assert len(ticket_database.queries) == before + 2
+
+
 def test_theme_starts_light_with_a_dark_system_palette(qapp):
     system_palette = QPalette(qapp.palette())
     system_palette.setColor(QPalette.ColorRole.Window, QColor("#1e1e1e"))

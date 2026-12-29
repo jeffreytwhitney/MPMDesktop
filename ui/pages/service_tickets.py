@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 
 from ui.theme import theme_icon
 from ui.dialogs.add_service_ticket import AddServiceTicketDialog
+from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
 from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
 from data.service_types import ServiceTypeList
@@ -172,6 +173,7 @@ class ServiceTicketsPage(QWidget):
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.setHorizontalHeader(FittingHeader(self.table))
         self.table.setSortingEnabled(False)
+        self.table.cellDoubleClicked.connect(self._edit_service_ticket)
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
@@ -281,6 +283,24 @@ class ServiceTicketsPage(QWidget):
             self.current_page = 1
             self.refresh_data()
 
+    def _edit_service_ticket(self, row: int, _column: int) -> None:
+        if row < 1:
+            return
+        item = self.table.item(row, 0)
+        ticket_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not isinstance(ticket_id, int):
+            return
+        try:
+            dialog = EditServiceTicketDialog(ticket_id, self)
+        except Exception:
+            self.logger.exception("Unable to open Edit Service Ticket")
+            QMessageBox.warning(
+                self, "Edit Service Ticket", "Unable to open the form. Check the log for details.",
+            )
+            return
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_data()
+
     def _checkbox_filter_changed(self) -> None:
         self.current_page = 1
         self.refresh_data()
@@ -309,6 +329,21 @@ class ServiceTicketsPage(QWidget):
     def _filter_changed(self) -> None:
         self.current_page = 1
         self.filter_timer.start()
+
+    def reload(self) -> None:
+        """Refresh the current page without losing the selected ticket or scroll position."""
+        scroll_bar = self.table.verticalScrollBar()
+        scroll_position = scroll_bar.value()
+        selected = self.table.selectionModel().selectedRows()
+        selected_item = self.table.item(selected[0].row(), 0) if selected else None
+        selected_id = selected_item.data(Qt.ItemDataRole.UserRole) if selected_item else None
+        self.refresh_data()
+        if selected_id is not None:
+            for row in range(1, self.table.rowCount()):
+                if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == selected_id:
+                    self.table.selectRow(row)
+                    break
+        scroll_bar.setValue(scroll_position)
 
     def refresh_data(self) -> None:
         self.filter_timer.stop()
@@ -393,6 +428,7 @@ class ServiceTicketsPage(QWidget):
                 item.setToolTip(item.text())
                 item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(row_index, column_index, item)
+            self.table.item(row_index, 0).setData(Qt.ItemDataRole.UserRole, record.get("ID"))
 
         if not self._columns_fitted:
             self._columns_fitted = True

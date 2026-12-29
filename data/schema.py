@@ -62,6 +62,10 @@ service_tickets = _table("tblServiceTicket", """
 """)
 service_notes = _table("tblServiceNotes", "ID ServiceTicketID TaskNote CreatedTimestamp UpdateUserID")
 service_statuses = _table("tblServiceStatus", "ID ServiceStatus IsActive")
+service_ticket_history = _table(
+    "qryServiceTicketHistory",
+    "ServiceTicketID FieldName ValueFrom ValueTo UpdatedBy CreatedDateStamp ID UpdateByName",
+)
 service_types = _table("tblServiceType", "ID ServiceType IsActive IsActiveDisplay")
 active_service_types = _table("qryActiveServiceTypes", "ID ServiceType")
 active_service_ticket_submitters = _table("qryActiveServiceTicketSubmittors", "SiteID ID DisplayName")
@@ -75,6 +79,8 @@ metrology_machine_type_probes = _table("tblMetrologyMachineTypeProbeXREF", """
 """)
 service_ticket_list = _table("qryServiceTicketList", """
     ID SiteID StatusID TicketNumber TicketName InitiatorFullName InitiatorDisplayName ServiceType
-    DepartmentName MetrologyMachineName AssignedToName ServiceStatus DueDate UpdateTimestamp
-    LastUpdatedByFullName LastUpdatedByDisplayName CreateTimestamp
+    DepartmentName MetrologyMachineName ProbeName AssignedToName ServiceStatus DueDate UpdateTimestamp
+    LastUpdatedByFullName LastUpdatedByDisplayName CreateTimestamp TicketDetails InitiatorID DepartmentID
+    TicketTypeID CMMDownID CMMDownPartNumber CMMDownOperatorID CMMDownOperatorName
+    CMMDownBrokenProbeID AssignedToID CarbonCopyEmailList
 """)

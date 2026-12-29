@@ -742,6 +742,157 @@ def test_empty_results_and_page_clamping(ticket_page, ticket_database):
     assert not page.previous_button.isEnabled()
 
 
+@pytest.fixture
+def edit_ticket_dependencies(monkeypatch):
+    from ui.dialogs import edit_service_ticket as module
+
+    state = SimpleNamespace(tickets=Mock(), notes=Mock(), users=Mock(), statuses=Mock(), warning=Mock())
+    state.ticket = {
+        "ID": 42, "TicketNumber": "S-12345", "DepartmentName": "Metrology",
+        "InitiatorFullName": "Jeff Whitney", "CarbonCopyEmailList": "jeff@example.test",
+        "DueDate": datetime(2026, 12, 29).date(), "ServiceType": "Gaging",
+        "TicketName": "Machine issue", "TicketDetails": "Details",
+        "StatusID": 2, "ServiceStatus": "Work In Progress", "AssignedToID": 101,
+        "AssignedToName": "Alice",
+    }
+    state.tickets.get_edit_record.return_value = state.ticket
+    state.tickets.get_notes.return_value = []
+    state.tickets.get_history.return_value = []
+    state.users.get_active_metrology_users.return_value = [
+        NameOption(101, "Alice"), NameOption(102, "Bob"),
+    ]
+    state.statuses.get_active_service_statuses.return_value = [
+        NameOption(1, "Awaiting Dispatch"), NameOption(2, "Work In Progress"),
+        NameOption(3, "Waiting"), NameOption(5, "Complete"), NameOption(6, "Cancelled"),
+    ]
+    monkeypatch.setattr(module, "ServiceTickets", Mock(return_value=state.tickets))
+    monkeypatch.setattr(module, "ServiceTicketNotes", Mock(return_value=state.notes))
+    monkeypatch.setattr(module, "UserList", Mock(return_value=state.users))
+    monkeypatch.setattr(module, "ServiceStatusList", Mock(return_value=state.statuses))
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=1,
+    ))
+    monkeypatch.setattr(module.QMessageBox, "warning", state.warning)
+    return state
+
+
+@pytest.fixture
+def edit_ticket_dialog(qtbot, edit_ticket_dependencies):
+    from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
+
+    dialog = EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    return dialog
+
+
+def test_edit_ticket_permissions_and_readonly_fields(edit_ticket_dialog):
+    dialog = edit_ticket_dialog
+    assert dialog.ticket_number.isReadOnly()
+    assert dialog.department.isReadOnly()
+    assert dialog.due_date.isReadOnly()
+    assert dialog.subject.isReadOnly() is False
+    assert dialog.details.isReadOnly() is False
+    assert dialog.status_combo.isEnabled()
+    assert dialog.assignee_combo.isEnabled()
+    assert dialog.assignee_combo.findData(None) == -1
+    assert dialog.status_combo.findData(1) == -1
+
+
+def test_edit_ticket_restricts_status_and_assignee_for_nonmetrology(
+        qtbot, edit_ticket_dependencies, monkeypatch):
+    from ui.dialogs import edit_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=3,
+    ))
+    dialog = module.EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    assert not dialog.status_combo.isEnabled()
+    assert not dialog.assignee_combo.isEnabled()
+    assert not dialog.add_note_button.isEnabled()
+    assert not dialog.subject.isReadOnly()
+
+
+def test_edit_ticket_closed_status_disables_all_editing(qtbot, edit_ticket_dependencies):
+    from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
+
+    edit_ticket_dependencies.ticket["ServiceStatus"] = "Cancelled"
+    edit_ticket_dependencies.ticket["StatusID"] = 6
+    dialog = EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    assert dialog.subject.isReadOnly()
+    assert dialog.details.isReadOnly()
+    assert not dialog.status_combo.isEnabled()
+    assert not dialog.assignee_combo.isEnabled()
+    assert not dialog.add_note_button.isEnabled()
+    assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
+
+
+def test_edit_ticket_requires_assignee_when_changing_status(
+        edit_ticket_dialog, edit_ticket_dependencies):
+    dialog = edit_ticket_dialog
+    dialog.status_combo.setCurrentIndex(dialog.status_combo.findData(3))
+    dialog.assignee_combo.setCurrentIndex(-1)
+    dialog._save()
+    edit_ticket_dependencies.warning.assert_called_once()
+    assert "assignee is required" in edit_ticket_dependencies.warning.call_args.args[2]
+    edit_ticket_dependencies.tickets.update.assert_not_called()
+
+
+def test_edit_ticket_prompts_optional_completion_note(
+        edit_ticket_dialog, edit_ticket_dependencies, monkeypatch):
+    from ui.dialogs import edit_service_ticket as module
+
+    prompt = Mock()
+    prompt.exec.return_value = QDialog.DialogCode.Accepted
+    prompt.note.toPlainText.return_value = "  "
+    factory = Mock(return_value=prompt)
+    monkeypatch.setattr(module, "TicketTextDialog", factory)
+    edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(5))
+    edit_ticket_dialog._save()
+    factory.assert_called_once_with("Add Completion Note", "Note:", required=False, parent=edit_ticket_dialog)
+    assert edit_ticket_dependencies.tickets.update.call_args.kwargs["StatusNote"] is None
+    assert edit_ticket_dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_edit_ticket_cancellation_requires_reason(
+        qtbot, edit_ticket_dependencies, monkeypatch):
+    from ui.dialogs import edit_service_ticket as module
+
+    dialog = module.TicketTextDialog("Add Cancellation Reason", "Reason:", required=True)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(module.QMessageBox, "warning", edit_ticket_dependencies.warning)
+    dialog._accept_if_valid()
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    edit_ticket_dependencies.warning.assert_called_once()
+
+
+def test_ticket_row_double_click_opens_edit_dialog(
+        ticket_page, ticket_database, monkeypatch):
+    from ui.pages import service_tickets as module
+
+    dialog = Mock()
+    dialog.exec.return_value = QDialog.DialogCode.Accepted
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(module, "EditServiceTicketDialog", factory)
+    ticket_page.table.item(1, 0).setData(Qt.ItemDataRole.UserRole, 42)
+    ticket_page.table.cellDoubleClicked.emit(1, 0)
+    factory.assert_called_once_with(42, ticket_page)
+    dialog.exec.assert_called_once_with()
+    assert len(ticket_database.queries) == 2
+
+
+def test_reload_keeps_page_and_selection(ticket_page, ticket_database):
+    ticket_database.records = [{"ID": 42, "TicketNumber": 42}]
+    ticket_page.go_to_page(2)
+    ticket_page.table.selectRow(1)
+    before = len(ticket_database.queries)
+    ticket_page.reload()
+    assert len(ticket_database.queries) == before + 1
+    assert ticket_database.queries[-1]["page"] == 2
+    assert [index.row() for index in ticket_page.table.selectionModel().selectedRows()] == [1]
+
+
 def test_query_failure_keeps_filters_available(ticket_page, ticket_database, caplog):
     ticket_database.error = RuntimeError("database unavailable")
     ticket_page.ticket_name_filter.setText("Dave")

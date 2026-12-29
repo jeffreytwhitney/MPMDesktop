@@ -1,6 +1,6 @@
 """Application-wide light and dark themes."""
 
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QComboBox
 
@@ -80,6 +80,27 @@ def theme_icon() -> QIcon:
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(QColor("#777777"), 1.5))
     painter.drawEllipse(circle)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def refresh_icon() -> QIcon:
+    """Two arrows chasing each other around a circle."""
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    color = QColor("#3b78b4")
+    for _ in range(2):
+        painter.setPen(QPen(color, 3.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(QRectF(6, 6, 20, 20), 35 * 16, 125 * 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPolygon(QPointF(20, 12), QPointF(30, 8), QPointF(29, 18))
+        # Rotate half a turn to draw the opposite arrow.
+        painter.translate(32, 32)
+        painter.rotate(180)
     painter.end()
     return QIcon(pixmap)
 

@@ -75,6 +75,17 @@ The Submitted By filter lists active submitters for the selected site using
 The Ticket Type filter lists `dbo.qryActiveServiceTypes`; its blank option
 removes the type filter. Exclude Gaging still applies when a type is selected.
 
+## Editing service tickets
+
+Double-click a row to edit the ticket. Only metrology users can change status or
+assignee, or add notes. Completed and cancelled tickets are read-only.
+
+## Refreshing
+
+The circular-arrows button next to the site list refreshes the current tab. The tab
+also refreshes when you switch to it or return to MPMDesktop from another
+application, unless a dialog is open.
+
 ## Adding service tickets
 
 The **Add Service Ticket** button, to the left of the Service Tickets checkboxes,

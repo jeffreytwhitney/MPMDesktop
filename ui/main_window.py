@@ -1,6 +1,6 @@
 import logging
 
-from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtCore import QSignalBlocker, QSize, Qt
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QApplication,
@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -21,7 +22,7 @@ from ui.pages.service_tickets import ServiceTicketsPage
 from ui.pages.tasks import TasksPage
 from ui.pages.tickets import TicketsPage
 from ui.settings_dialog import SettingsDialog
-from ui.theme import ThemeController
+from ui.theme import ThemeController, refresh_icon
 from data.users import get_current_user, get_user_type_by_id
 from data.sites import Sites
 from lib.settings import get_dark_mode, save_dark_mode
@@ -53,6 +54,13 @@ class MainWindow(QMainWindow):
         self.site_combo.setMinimumWidth(140)
         self.site_combo.setMaximumWidth(160)
         site_layout.addWidget(self.site_combo)
+        self.refresh_button = QToolButton()
+        self.refresh_button.setIcon(refresh_icon())
+        self.refresh_button.setIconSize(QSize(20, 20))
+        self.refresh_button.setToolTip("Refresh")
+        self.refresh_button.setAccessibleName("Refresh")
+        self.refresh_button.clicked.connect(lambda: self._refresh_current_page())
+        site_layout.addWidget(self.refresh_button)
         site_layout.addStretch()
         self.user_details_label = QLabel("Unknown, Unknown")
         self.user_details_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -82,6 +90,21 @@ class MainWindow(QMainWindow):
         self._load_current_user()
         self._load_sites()
         self.site_combo.currentIndexChanged.connect(self._on_site_changed)
+        self._was_deactivated = False
+        QApplication.instance().applicationStateChanged.connect(self._on_application_state_changed)
+
+    def _on_application_state_changed(self, state: Qt.ApplicationState) -> None:
+        if state != Qt.ApplicationState.ApplicationActive:
+            self._was_deactivated = True
+        elif self._was_deactivated:
+            self._was_deactivated = False
+            self._refresh_current_page()
+
+    def _refresh_current_page(self) -> None:
+        if any(isinstance(widget, QDialog) and widget.isVisible()
+               for widget in QApplication.topLevelWidgets()):
+            return
+        self.tabs.currentWidget().reload()
 
     def _toggle_theme(self) -> None:
         try:
@@ -170,3 +193,4 @@ class MainWindow(QMainWindow):
         tab_name = self.tabs.tabText(index) if index >= 0 else "None"
         self.statusBar().showMessage(tab_name)
         self.logger.info("Selected tab: %s", tab_name)
+        self._refresh_current_page()

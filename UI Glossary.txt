@@ -1,0 +1,49 @@
+Control                         Text notation
+------------------------------  --------------------------------
+Button                          [[Save]]
+
+Dropdown                        [[Choose status]<]
+
+Editable text field             [Customer name____]
+
+Read-only field                 {Ticket #1234}
+
+Password field                  [********____]
+
+Checkbox, unchecked             [ ] Urgent
+
+Checkbox, checked               [x] Urgent
+
+Radio button, unselected        ( ) Open
+
+Radio button, selected          (o) Closed
+
+Date picker                     [2026-12-29][Date]
+
+Numeric spinner                 [5___][+][-]
+
+Search field                    [Search________][Find]
+
+Link                            <View details>
+
+Progress bar                    [######----] 60%
+
+Separator                       --------------------------------
+
+Tab, inactive                   [{Tasks}]
+
+Tab, active                     [{General*}]
+
+Group box                       +-- Customer ------------------+
+                                | Controls go here             |
+                                +------------------------------+
+
+Multiline text field            [------------------------------]
+                                [Enter notes here...           ]
+                                [                              ]
+                                [------------------------------]
+
+
+Data table                      | Task       | Status          |
+                                |------------|-----------------|
+                                | Inspect    | Open            |

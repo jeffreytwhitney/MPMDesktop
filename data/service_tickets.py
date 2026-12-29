@@ -11,7 +11,7 @@ from data.base import Repository
 
 _view = schema.service_ticket_list
 _columns = (
-    _view.c.TicketNumber, _view.c.TicketName, _view.c.InitiatorFullName,
+    _view.c.ID, _view.c.TicketNumber, _view.c.TicketName, _view.c.InitiatorFullName,
     _view.c.InitiatorDisplayName, _view.c.ServiceType, _view.c.DepartmentName,
     _view.c.MetrologyMachineName, _view.c.AssignedToName, _view.c.ServiceStatus,
     _view.c.DueDate, _view.c.UpdateTimestamp, _view.c.LastUpdatedByFullName,
@@ -103,18 +103,37 @@ _update_ticket = text("""
     DECLARE @TicketID int = :TicketID, @TicketName varchar(500) = :TicketName,
         @TicketDetails varchar(2000) = :TicketDetails, @AssigneeID int = :AssigneeID,
         @StatusID int = :StatusID, @DueDate date = :DueDate, @UpdatedBy varchar(10) = :UpdatedBy;
-    DECLARE @error_message nvarchar(max) = '', @CRLF nvarchar(2) = CHAR(13) + CHAR(10);
+    DECLARE @error_message nvarchar(max) = '', @CRLF nvarchar(2) = CHAR(13) + CHAR(10),
+        @CurrentStatusID int, @CurrentAssigneeID int, @CurrentStatus varchar(50),
+        @NextStatus varchar(50);
 
     IF @AssigneeID = 0 SET @AssigneeID = NULL;
-    IF @TicketID IS NULL OR @TicketID NOT IN (SELECT ID FROM dbo.tblServiceTicket)
-        SET @error_message = @error_message + 'Invalid Ticket ID ID.' + @CRLF;
+    SELECT @CurrentStatusID = ticket.StatusID, @CurrentAssigneeID = ticket.AssignedToID,
+        @CurrentStatus = status.ServiceStatus
+    FROM dbo.tblServiceTicket AS ticket WITH (UPDLOCK, HOLDLOCK)
+    LEFT JOIN dbo.tblServiceStatus AS status ON status.ID = ticket.StatusID
+    WHERE ticket.ID = @TicketID;
+    SELECT @NextStatus = ServiceStatus FROM dbo.tblServiceStatus WHERE ID = @StatusID;
+
+    IF @TicketID IS NULL OR @CurrentStatusID IS NULL
+        SET @error_message = @error_message + 'Invalid Ticket ID.' + @CRLF;
+    IF LOWER(ISNULL(@CurrentStatus, '')) IN ('complete', 'completed', 'closed', 'cancelled', 'canceled')
+        SET @error_message = @error_message + 'Closed service tickets cannot be edited.' + @CRLF;
     IF @TicketName IS NULL OR @TicketName = ''
-        SET @error_message = @error_message + 'Project Name is required.' + @CRLF;
+        SET @error_message = @error_message + 'Ticket Name is required.' + @CRLF;
     IF @AssigneeID IS NOT NULL AND @AssigneeID NOT IN
         (SELECT ID FROM dbo.tblUser WHERE IsActive = 1 AND UserTypeID IN (1, 2))
         SET @error_message = @error_message + 'Assignee ID value is invalid.' + @CRLF;
+    IF @CurrentAssigneeID IS NOT NULL AND @AssigneeID IS NULL
+        SET @error_message = @error_message + 'An assigned ticket cannot be unassigned.' + @CRLF;
     IF @StatusID IS NULL OR @StatusID NOT IN (SELECT ID FROM dbo.tblServiceStatus WHERE IsActive = 1)
         SET @error_message = @error_message + 'Status ID value is invalid.' + @CRLF;
+    IF LOWER(ISNULL(@CurrentStatus, '')) IN ('work in progress', 'waiting')
+        AND LOWER(ISNULL(@NextStatus, '')) = 'awaiting dispatch'
+        SET @error_message = @error_message + 'This ticket cannot return to Awaiting Dispatch.' + @CRLF;
+    IF @StatusID <> @CurrentStatusID
+        AND LOWER(ISNULL(@NextStatus, '')) <> 'awaiting dispatch' AND @AssigneeID IS NULL
+        SET @error_message = @error_message + 'An assignee is required for this status.' + @CRLF;
     IF @DueDate IS NULL
         SET @error_message = @error_message + 'Due Date is required.' + @CRLF;
     IF TRY_CAST(@DueDate AS date) IS NULL
@@ -128,7 +147,8 @@ _update_ticket = text("""
     UPDATE dbo.tblServiceTicket SET TicketName = @TicketName, TicketDetails = @TicketDetails,
         AssignedToID = @AssigneeID, StatusID = @StatusID, DueDate = @DueDate,
         UpdateTimestamp = CURRENT_TIMESTAMP, UpdatedBy = @UpdatedBy
-    WHERE ID = @TicketID;
+    WHERE ID = @TicketID
+        AND StatusID = @CurrentStatusID;
 """)
 
 
@@ -149,11 +169,74 @@ class ServiceTickets(Repository):
             return int(new_id)
 
     def update(self, *, TicketID: int, TicketName: str, TicketDetails: str | None,
-               AssigneeID: int | None, StatusID: int, DueDate: date, UpdatedBy: str) -> None:
+               AssigneeID: int | None, StatusID: int, DueDate: date, UpdatedBy: str,
+               StatusNote: str | None = None) -> None:
         values = locals().copy()
         del values["self"]
+        del values["StatusNote"]
         with self.engine.begin() as connection:
             connection.execute(_update_ticket, values).close()
+            if StatusNote:
+                connection.execute(
+                    text("""
+                        EXEC dbo.spSERVICETICKET_AddStatusNote
+                            @ticket_id = :ticket_id,
+                            @task_note = :task_note,
+                            @update_employee_number = :update_employee_number
+                    """),
+                    {
+                        "ticket_id": TicketID,
+                        "task_note": StatusNote,
+                        "update_employee_number": UpdatedBy,
+                    },
+                ).close()
+
+    def get_edit_record(self, ticket_id: int) -> dict[str, Any] | None:
+        view = schema.service_ticket_list
+        statement = (
+            select(
+                *self.table.c,
+                view.c.InitiatorFullName,
+                view.c.InitiatorDisplayName,
+                view.c.ServiceType,
+                view.c.DepartmentName,
+                view.c.MetrologyMachineName,
+                view.c.ProbeName,
+                view.c.AssignedToName,
+                view.c.ServiceStatus,
+            )
+            .join(view, self.table.c.ID == view.c.ID)
+            .where(self.table.c.ID == ticket_id)
+        )
+        with self.engine.connect() as connection:
+            row = connection.execute(statement).mappings().one_or_none()
+            return dict(row) if row is not None else None
+
+    def get_notes(self, ticket_id: int) -> list[dict[str, Any]]:
+        notes, users = schema.service_notes, schema.users
+        statement = (
+            select(
+                notes.c.TaskNote,
+                notes.c.CreatedTimestamp,
+                users.c.FullName.label("Author"),
+                users.c.DisplayName.label("AuthorDisplayName"),
+            )
+            .select_from(notes.outerjoin(users, notes.c.UpdateUserID == users.c.EmployeeNumber))
+            .where(notes.c.ServiceTicketID == ticket_id)
+            .order_by(notes.c.CreatedTimestamp.desc(), notes.c.ID.desc())
+        )
+        with self.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(statement).mappings()]
+
+    def get_history(self, ticket_id: int) -> list[dict[str, Any]]:
+        history = schema.service_ticket_history
+        statement = (
+            select(history)
+            .where(history.c.ServiceTicketID == ticket_id)
+            .order_by(history.c.CreatedDateStamp.desc(), history.c.ID.desc())
+        )
+        with self.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(statement).mappings()]
 
 
 class ServiceTicketList(ServiceTickets):

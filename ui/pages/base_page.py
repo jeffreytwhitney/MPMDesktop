@@ -27,3 +27,6 @@ class BasePage(QWidget):
 
         self.logger.debug("Initialized %s page", title)
 
+    def reload(self) -> None:
+        """Refresh the page's data; pages that load data override this."""
+
