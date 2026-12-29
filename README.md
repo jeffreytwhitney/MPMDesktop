@@ -77,8 +77,9 @@ removes the type filter. Exclude Gaging still applies when a type is selected.
 
 ## Editing service tickets
 
-Double-click a row to edit the ticket. Only metrology users can change status or
-assignee, or add notes. Completed and cancelled tickets are read-only.
+Double-click a row to edit the ticket. Any active user can add notes to an open
+ticket; only metrology programmers and metrology calibration technicians can
+change its status or assignee. Completed and cancelled tickets are read-only.
 
 Completing a CMM Down or Contracer Down ticket also records the probes replaced.
 The ticket's broken probe is preselected with a count of 1; blank or zero rows are

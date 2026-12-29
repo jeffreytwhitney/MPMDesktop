@@ -230,8 +230,6 @@ class EditServiceTicketDialog(QDialog):
         if not self.is_metrology_user:
             self.status_combo.setEnabled(False)
             self.assignee_combo.setEnabled(False)
-            self.add_note_button.setEnabled(False)
-            self.add_note_button.setToolTip("Only metrology users can add service-ticket notes.")
         if self.is_closed:
             self.subject.setReadOnly(True)
             self.details.setReadOnly(True)
@@ -374,7 +372,7 @@ class EditServiceTicketDialog(QDialog):
                 note_id=note_id,
             )
         finally:
-            self.add_note_button.setEnabled(not self.is_closed and self.is_metrology_user)
+            self.add_note_button.setEnabled(not self.is_closed)
 
     def _save(self) -> None:
         if self.is_closed:
@@ -391,6 +389,13 @@ class EditServiceTicketDialog(QDialog):
         status_id = self.status_combo.currentData()
         status_name = self.status_combo.currentText().strip()
         assignee_id = self.assignee_combo.currentData()
+        if not self.is_metrology_user and (
+                status_id != self.ticket.get("StatusID")
+                or assignee_id != self.ticket.get("AssignedToID")):
+            QMessageBox.warning(
+                self, "Edit Service Ticket", "Only metrology users can change status or assignee.",
+            )
+            return
         if _status_key(status_name) != "awaiting dispatch" and assignee_id is None:
             if status_id != self.ticket.get("StatusID"):
                 QMessageBox.warning(self, "Edit Service Ticket", "An assignee is required for this status.")

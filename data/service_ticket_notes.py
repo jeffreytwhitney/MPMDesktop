@@ -16,7 +16,7 @@ _add_note = text("""
     IF @task_note IS NULL OR LEN(@task_note) = 0
         SET @error_message = @error_message + 'Task Note value is required.' + @CRLF;
     IF @update_employee_number IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.tblUser
-        WHERE EmployeeNumber = @update_employee_number AND IsActive = 1 AND UserTypeID IN (1, 2))
+        WHERE EmployeeNumber = @update_employee_number AND IsActive = 1)
         SET @error_message = @error_message + 'Invalid User.' + @CRLF;
     IF @error_message <> ''
     BEGIN

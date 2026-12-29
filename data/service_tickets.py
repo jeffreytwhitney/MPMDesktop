@@ -123,6 +123,11 @@ _update_ticket = text("""
         SET @error_message = @error_message + 'Closed service tickets cannot be edited.' + @CRLF;
     IF @TicketName IS NULL OR @TicketName = ''
         SET @error_message = @error_message + 'Ticket Name is required.' + @CRLF;
+    IF (ISNULL(@StatusID, -1) <> ISNULL(@CurrentStatusID, -1)
+        OR ISNULL(@AssigneeID, -1) <> ISNULL(@CurrentAssigneeID, -1))
+        AND NOT EXISTS (SELECT 1 FROM dbo.tblUser
+            WHERE EmployeeNumber = @UpdatedBy AND IsActive = 1 AND UserTypeID IN (1, 2))
+        SET @error_message = @error_message + 'Only metrology users can change status or assignee.' + @CRLF;
     IF @AssigneeID IS NOT NULL AND @AssigneeID NOT IN
         (SELECT ID FROM dbo.tblUser WHERE IsActive = 1 AND UserTypeID IN (1, 2))
         SET @error_message = @error_message + 'Assignee ID value is invalid.' + @CRLF;

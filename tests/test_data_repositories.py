@@ -129,6 +129,8 @@ def test_service_ticket_update_uses_bound_parameters():
     assert "UpdateTimestamp = CURRENT_TIMESTAMP" in sql
     assert "WHERE ID = @TicketID" in sql
     assert "EXEC " not in sql
+    assert "Only metrology users can change status or assignee." in sql
+    assert "EmployeeNumber = @UpdatedBy AND IsActive = 1 AND UserTypeID IN (1, 2)" in sql
 
 
 def test_service_ticket_notes_use_straight_sql_with_bound_parameters():
@@ -141,6 +143,8 @@ def test_service_ticket_notes_use_straight_sql_with_bound_parameters():
     assert set(statement._bindparams) == set(values)
     assert "INSERT INTO dbo.tblServiceNotes" in str(statement)
     assert "EXEC " not in str(statement)
+    assert "EmployeeNumber = @update_employee_number AND IsActive = 1" in str(statement)
+    assert "UserTypeID" not in str(statement)
 
     repositories.ServiceTickets(engine).update(
         TicketID=42, TicketName="Name", TicketDetails=None, AssigneeID=1,

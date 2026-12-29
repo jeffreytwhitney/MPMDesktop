@@ -819,7 +819,68 @@ def test_edit_ticket_permissions_and_readonly_fields(edit_ticket_dialog):
     assert dialog.status_combo.findData(1) == -1
 
 
+@pytest.mark.parametrize("user_type_id", [3, None])
 def test_edit_ticket_restricts_status_and_assignee_for_nonmetrology(
+        qtbot, edit_ticket_dependencies, monkeypatch, user_type_id):
+    from ui.dialogs import edit_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=user_type_id,
+    ))
+    dialog = module.EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    assert not dialog.status_combo.isEnabled()
+    assert not dialog.assignee_combo.isEnabled()
+    assert dialog.add_note_button.isEnabled()
+    assert not dialog.subject.isReadOnly()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_nonmetrology_user_can_add_notes_and_retry(
+        qtbot, edit_ticket_dependencies, monkeypatch, failure):
+    from ui.dialogs import edit_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=3,
+    ))
+    prompt = Mock()
+    prompt.exec.return_value = QDialog.DialogCode.Accepted
+    prompt.note.toPlainText.return_value = "New note"
+    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    if failure:
+        edit_ticket_dependencies.notes.add.side_effect = RuntimeError("Save failed")
+    dialog = module.EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    dialog.add_note_button.click()
+    edit_ticket_dependencies.notes.add.assert_called_once_with(
+        ticket_id=42, task_note="New note", update_employee_number="00123",
+    )
+    assert dialog.add_note_button.isEnabled()
+    if failure:
+        edit_ticket_dependencies.warning.assert_called_once()
+        edit_ticket_dependencies.email.assert_not_called()
+    else:
+        edit_ticket_dependencies.email.assert_called_once()
+
+
+@pytest.mark.parametrize("field,new_id", [("status_combo", 3), ("assignee_combo", 102)])
+def test_nonmetrology_user_cannot_save_changed_status_or_assignee(
+        qtbot, edit_ticket_dependencies, monkeypatch, field, new_id):
+    from ui.dialogs import edit_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=3,
+    ))
+    dialog = module.EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    combo = getattr(dialog, field)
+    combo.setCurrentIndex(combo.findData(new_id))
+    dialog._save()
+    edit_ticket_dependencies.tickets.update.assert_not_called()
+    assert "Only metrology users" in edit_ticket_dependencies.warning.call_args.args[2]
+
+
+def test_nonmetrology_user_can_save_subject_without_changing_status_or_assignee(
         qtbot, edit_ticket_dependencies, monkeypatch):
     from ui.dialogs import edit_service_ticket as module
 
@@ -828,10 +889,30 @@ def test_edit_ticket_restricts_status_and_assignee_for_nonmetrology(
     ))
     dialog = module.EditServiceTicketDialog(42)
     qtbot.addWidget(dialog)
-    assert not dialog.status_combo.isEnabled()
-    assert not dialog.assignee_combo.isEnabled()
-    assert not dialog.add_note_button.isEnabled()
-    assert not dialog.subject.isReadOnly()
+    dialog.subject.setText("Changed")
+    dialog._save()
+    values = edit_ticket_dependencies.tickets.update.call_args.kwargs
+    assert values["TicketName"] == "Changed"
+    assert values["StatusID"] == 2
+    assert values["AssigneeID"] == 101
+
+
+@pytest.mark.parametrize("user_type_id", [1, 2])
+def test_metrology_user_can_change_status_and_assignee(
+        qtbot, edit_ticket_dependencies, monkeypatch, user_type_id):
+    from ui.dialogs import edit_service_ticket as module
+
+    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+        is_active=1, employee_number="00123", user_type_id=user_type_id,
+    ))
+    dialog = module.EditServiceTicketDialog(42)
+    qtbot.addWidget(dialog)
+    dialog.status_combo.setCurrentIndex(dialog.status_combo.findData(3))
+    dialog.assignee_combo.setCurrentIndex(dialog.assignee_combo.findData(102))
+    dialog._save()
+    values = edit_ticket_dependencies.tickets.update.call_args.kwargs
+    assert values["StatusID"] == 3
+    assert values["AssigneeID"] == 102
 
 
 def test_edit_ticket_closed_status_disables_all_editing(qtbot, edit_ticket_dependencies):
