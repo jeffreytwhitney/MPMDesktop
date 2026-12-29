@@ -746,7 +746,10 @@ def test_empty_results_and_page_clamping(ticket_page, ticket_database):
 def edit_ticket_dependencies(monkeypatch):
     from ui.dialogs import edit_service_ticket as module
 
-    state = SimpleNamespace(tickets=Mock(), notes=Mock(), users=Mock(), statuses=Mock(), warning=Mock())
+    state = SimpleNamespace(tickets=Mock(), notes=Mock(), users=Mock(), statuses=Mock(), warning=Mock(),
+                            email=Mock(), reorder=Mock())
+    monkeypatch.setattr(module, "send_service_ticket_email", state.email)
+    monkeypatch.setattr(module, "send_probe_reorder_email", state.reorder)
     state.ticket = {
         "ID": 42, "TicketNumber": "S-12345", "DepartmentName": "Metrology",
         "InitiatorFullName": "Jeff Whitney", "CarbonCopyEmailList": "jeff@example.test",
@@ -873,6 +876,94 @@ def test_edit_ticket_add_note_refreshes_note_history(
         ticket_id=42, task_note="New note", update_employee_number="00123",
     )
     assert edit_ticket_dialog.note_history.item(0, 2).text() == "New note"
+    edit_ticket_dependencies.email.assert_called_once_with(
+        "ADD_SERVICE_NOTE", edit_ticket_dependencies.ticket,
+        subject="Ticket S-12345 Updated. (New Note)",
+        note_id=edit_ticket_dependencies.notes.add.return_value,
+    )
+
+
+@pytest.mark.parametrize("status_id,action", [
+    (2, "has been updated"), (3, "has been set to 'Waiting'"),
+    (5, "has been completed"), (6, "has been cancelled"),
+])
+def test_edit_ticket_save_emails_with_status_subject(
+        edit_ticket_dialog, edit_ticket_dependencies, monkeypatch, status_id, action):
+    from ui.dialogs import edit_service_ticket as module
+
+    prompt = Mock()
+    prompt.exec.return_value = QDialog.DialogCode.Accepted
+    prompt.note.toPlainText.return_value = "Reason"
+    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    edit_ticket_dialog.subject.setText("Changed")
+    edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(status_id))
+    edit_ticket_dialog._save()
+    edit_ticket_dependencies.email.assert_called_once_with(
+        "UPDATE_SERVICE_TICKET", edit_ticket_dependencies.ticket,
+        subject=f"Ticket 'S-12345' {action}.",
+    )
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_edit_ticket_completion_records_replaced_probes(
+        edit_ticket_dialog, edit_ticket_dependencies, monkeypatch, accepted):
+    from ui.dialogs import edit_service_ticket as module
+
+    edit_ticket_dependencies.ticket.update(
+        ServiceType="CMM Down", SiteID=1, TicketTypeID=1, CMMDownBrokenProbeID=8, ProbeName="Old tip",
+    )
+    probes = Mock()
+    probes.get_active_for_service_type.return_value = [NameOption(7, "Ruby")]
+    monkeypatch.setattr(module, "MetrologyProbeList", Mock(return_value=probes))
+
+    def fill(prompt):
+        assert [(c.currentData(), q.value()) for c, q in prompt.probe_rows] == [(8, 1)]
+        for quantity in (2, 3):
+            prompt.add_probe_link.linkActivated.emit("#add")
+            combo, spin = prompt.probe_rows[-1]
+            combo.setCurrentIndex(combo.findData(7))
+            spin.setValue(quantity)
+        prompt.add_probe_row()
+        return QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(module.ProbeCompletionDialog, "exec", fill)
+    edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(5))
+    edit_ticket_dialog._save()
+    update = edit_ticket_dependencies.tickets.update
+    if accepted:
+        assert update.call_args.kwargs["BrokenProbes"] == [(8, 1), (7, 5)]
+        edit_ticket_dependencies.reorder.assert_called_once_with(1, [8, 7])
+    else:
+        update.assert_not_called()
+        edit_ticket_dependencies.reorder.assert_not_called()
+
+
+def test_edit_ticket_unchanged_save_sends_no_email(edit_ticket_dialog, edit_ticket_dependencies):
+    edit_ticket_dialog._save()
+    edit_ticket_dependencies.tickets.update.assert_called_once()
+    edit_ticket_dependencies.email.assert_not_called()
+
+
+@pytest.mark.parametrize("department,to", [
+    ("Molding", ["met@x.test", "lead@x.test"]), ("Metrology", ["met@x.test"]),
+])
+def test_ticket_email_recipients(monkeypatch, department, to):
+    from lib import ticket_notifications as module
+
+    sites, departments, service = Mock(), Mock(), Mock()
+    sites.get_metrology_email_by_site_id.return_value = "met@x.test"
+    departments.get.return_value = {"DepartmentName": department, "CellLeadCCList": "lead@x.test; MET@x.test"}
+    monkeypatch.setattr(module, "Sites", Mock(return_value=sites))
+    monkeypatch.setattr(module, "Departments", Mock(return_value=departments))
+    monkeypatch.setattr(module, "EmailService", Mock(return_value=service))
+    module.send_service_ticket_email(
+        "UPDATE_SERVICE_TICKET",
+        {"ID": 42, "SiteID": 1, "DepartmentID": 3, "CarbonCopyEmailList": "cc@x.test;met@x.test"},
+        subject="Subject",
+    )
+    service.send.assert_called_once_with(
+        "UPDATE_SERVICE_TICKET", ticket_id=42, to=to, cc=["cc@x.test"], subject="Subject",
+    )
 
 
 def test_edit_ticket_prompts_optional_completion_note(

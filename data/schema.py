@@ -73,7 +73,9 @@ metrology_machines = _table("tblMetrologyMachine", """
     ID SiteID MetrologyMachineName IsActive MetrologyMachineTypeID
 """)
 metrology_machine_types = _table("tblMetrologyMachineType", "ID MetrologyMachineType ServiceTypeID")
-metrology_probes = _table("tblMetrologyProbes", "ID SiteID ProbeName IsActive")
+metrology_probes = _table("tblMetrologyProbes", """
+    ID SiteID ProbeName IsActive CurrentQuantity ReorderQuantity IsActiveDisplay IsOrdered IsOrderedDisplay
+""")
 metrology_machine_type_probes = _table("tblMetrologyMachineTypeProbeXREF", """
     ID SiteID MetrologyMachineTypeID MetrologyProbeID
 """)

@@ -7,16 +7,18 @@ from typing import Any
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QStandardItemModel
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QToolButton,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 from data.base import NameOption
+from data.metrology_equipment import MetrologyProbeList
 from data.service_statuses import ServiceStatusList
 from data.service_ticket_notes import ServiceTicketNotes
 from data.service_tickets import ServiceTickets
 from data.users import UserList, UserTypeId, get_current_user
+from lib.ticket_notifications import send_probe_reorder_email, send_service_ticket_email
 
 
 def _status_key(value: str | None) -> str:
@@ -37,7 +39,7 @@ class TicketTextDialog(QDialog):
         layout.addWidget(QLabel(label))
         self.note = QPlainTextEdit()
         self.note.setMinimumSize(440, 150)
-        self.note.setPlaceholderText(label)
+        self.note.setPlaceholderText(f"{label.rstrip(':')}...")
         layout.addWidget(self.note)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save,
@@ -51,6 +53,59 @@ class TicketTextDialog(QDialog):
             QMessageBox.warning(self, self.windowTitle(), "A reason is required.")
             return
         self.accept()
+
+
+class ProbeCompletionDialog(TicketTextDialog):
+    """Completion note plus the probes replaced, for CMM and Contracer Down tickets."""
+
+    def __init__(self, probes: list[NameOption], broken_probe_id: int | None,
+                 parent: QWidget | None = None) -> None:
+        super().__init__("Add Completion Note", "Note:", required=False, parent=parent)
+        self.probes = probes
+        self.probe_rows: list[tuple[QComboBox, QSpinBox]] = []
+
+        section = QWidget()
+        section_layout = QHBoxLayout(section)
+        section_layout.setContentsMargins(0, 0, 0, 0)
+        section_layout.addWidget(QLabel("Broken Probes:"), alignment=Qt.AlignmentFlag.AlignTop)
+        rows = QVBoxLayout()
+        section_layout.addLayout(rows, 1)
+        self.probe_grid = QGridLayout()
+        self.probe_grid.addWidget(QLabel("Probe"), 0, 0)
+        self.probe_grid.addWidget(QLabel("Number Replaced"), 0, 1)
+        self.probe_grid.setColumnStretch(0, 1)
+        rows.addLayout(self.probe_grid)
+        self.add_probe_link = QLabel('<a href="#add">Add Probe</a>')
+        self.add_probe_link.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                                    | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.add_probe_link.linkActivated.connect(lambda _: self.add_probe_row())
+        rows.addWidget(self.add_probe_link, alignment=Qt.AlignmentFlag.AlignRight)
+        self.layout().insertWidget(0, section)
+        self.add_probe_row(broken_probe_id)
+
+    def add_probe_row(self, probe_id: int | None = None) -> None:
+        combo = QComboBox()
+        combo.addItem("", None)
+        for probe in self.probes:
+            combo.addItem(probe.name or "", probe.id)
+        combo.setCurrentIndex(max(0, combo.findData(probe_id)))
+        quantity = QSpinBox()
+        quantity.setRange(0, 999)
+        quantity.setValue(1)
+        quantity.setButtonSymbols(QSpinBox.ButtonSymbols.PlusMinus)
+        row = self.probe_grid.rowCount()
+        self.probe_grid.addWidget(combo, row, 0)
+        self.probe_grid.addWidget(quantity, row, 1)
+        self.probe_rows.append((combo, quantity))
+
+    def broken_probes(self) -> list[tuple[int, int]]:
+        """Probe IDs and counts, skipping blank and zero rows and combining repeats."""
+        totals: dict[int, int] = {}
+        for combo, quantity in self.probe_rows:
+            probe_id = combo.currentData()
+            if probe_id is not None and quantity.value():
+                totals[probe_id] = totals.get(probe_id, 0) + quantity.value()
+        return list(totals.items())
 
 
 class EditServiceTicketDialog(QDialog):
@@ -291,7 +346,7 @@ class EditServiceTicketDialog(QDialog):
             return
         self.add_note_button.setEnabled(False)
         try:
-            ServiceTicketNotes().add(
+            note_id = ServiceTicketNotes().add(
                 ticket_id=self.ticket_id,
                 task_note=dialog.note.toPlainText().strip(),
                 update_employee_number=self.current_user.employee_number,
@@ -311,6 +366,13 @@ class EditServiceTicketDialog(QDialog):
                 QMessageBox.warning(
                     self, "Add Service Ticket Note", "The note was saved, but the history could not be reloaded.",
                 )
+            self._notify(
+                "ADD_SERVICE_NOTE",
+                f"Ticket {self.ticket.get('TicketNumber')} Updated. (New Note)",
+                "The note was saved, but the email notification could not be confirmed. "
+                "Do not add the note again. Check the log for details.",
+                note_id=note_id,
+            )
         finally:
             self.add_note_button.setEnabled(not self.is_closed and self.is_metrology_user)
 
@@ -346,17 +408,32 @@ class EditServiceTicketDialog(QDialog):
             return
 
         status_note = None
+        broken_probes: list[tuple[int, int]] = []
         if _is_closed(status_name) and _status_key(status_name) != original_status:
             is_cancellation = _status_key(status_name) in {"cancelled", "canceled"}
-            prompt = TicketTextDialog(
-                "Add Cancellation Reason" if is_cancellation else "Add Completion Note",
-                "Reason:" if is_cancellation else "Note:",
-                required=is_cancellation,
-                parent=self,
-            )
+            uses_probes = (not is_cancellation
+                           and _status_key(self.ticket.get("ServiceType")) in {"cmm down", "contracer down"})
+            if uses_probes:
+                try:
+                    prompt = self._probe_completion_dialog()
+                except Exception:
+                    self.logger.exception("Unable to load probes for service ticket %s", self.ticket_id)
+                    QMessageBox.warning(
+                        self, "Edit Service Ticket", "Unable to load probes. Check the log for details.",
+                    )
+                    return
+            else:
+                prompt = TicketTextDialog(
+                    "Add Cancellation Reason" if is_cancellation else "Add Completion Note",
+                    "Reason:" if is_cancellation else "Note:",
+                    required=is_cancellation,
+                    parent=self,
+                )
             if prompt.exec() != QDialog.DialogCode.Accepted:
                 return
             status_note = prompt.note.toPlainText().strip() or None
+            if uses_probes:
+                broken_probes = prompt.broken_probes()
 
         self.buttons.setEnabled(False)
         try:
@@ -369,6 +446,7 @@ class EditServiceTicketDialog(QDialog):
                 DueDate=self.ticket["DueDate"],
                 UpdatedBy=self.current_user.employee_number,
                 StatusNote=status_note,
+                BrokenProbes=broken_probes,
             )
         except Exception:
             self.logger.exception("Unable to update service ticket %s", self.ticket_id)
@@ -377,4 +455,55 @@ class EditServiceTicketDialog(QDialog):
             )
             self.buttons.setEnabled(True)
             return
+        if broken_probes:
+            try:
+                send_probe_reorder_email(self.ticket["SiteID"], [probe_id for probe_id, _ in broken_probes])
+            except Exception:
+                self.logger.exception("Probe re-order email failed for service ticket %s", self.ticket_id)
+                QMessageBox.warning(
+                    self, "Probe Re-order Email",
+                    "The ticket was saved, but the probe re-order email could not be confirmed. "
+                    "Check the probe stock and the log.",
+                )
+        status_changed = status_id != self.ticket.get("StatusID")
+        original_details = str(self.ticket.get("TicketDetails") or "").replace("\r\n", "\n").strip()
+        if (status_changed
+                or subject != str(self.ticket.get("TicketName") or "").strip()
+                or details != original_details
+                or assignee_id != self.ticket.get("AssignedToID")):
+            self._notify(
+                "UPDATE_SERVICE_TICKET",
+                self._update_subject(status_name if status_changed else None),
+                "The ticket was saved, but the email notification could not be confirmed. "
+                "Check the log for details.",
+            )
         self.accept()
+
+    def _probe_completion_dialog(self) -> ProbeCompletionDialog:
+        probes = MetrologyProbeList().get_active_for_service_type(
+            self.ticket["SiteID"], self.ticket["TicketTypeID"],
+        )
+        broken_id = self.ticket.get("CMMDownBrokenProbeID")
+        # The ticket's probe may since have been deactivated or unmapped.
+        if broken_id and not any(probe.id == broken_id for probe in probes):
+            probes.append(NameOption(broken_id, self.ticket.get("ProbeName")))
+        return ProbeCompletionDialog(probes, broken_id, parent=self)
+
+    def _update_subject(self, new_status: str | None) -> str:
+        key = _status_key(new_status)
+        if key in {"cancelled", "canceled"}:
+            action = "has been cancelled"
+        elif key in {"complete", "completed", "closed"}:
+            action = "has been completed"
+        elif key == "waiting":
+            action = "has been set to 'Waiting'"
+        else:
+            action = "has been updated"
+        return f"Ticket '{self.ticket.get('TicketNumber')}' {action}."
+
+    def _notify(self, event: str, subject: str, failure_message: str, **parameters: Any) -> None:
+        try:
+            send_service_ticket_email(event, self.ticket, subject=subject, **parameters)
+        except Exception:
+            self.logger.exception("Email %s failed for service ticket %s", event, self.ticket_id)
+            QMessageBox.warning(self, "Service Ticket Email", failure_message)

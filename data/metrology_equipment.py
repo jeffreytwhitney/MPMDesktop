@@ -1,9 +1,42 @@
 """Machine and probe lookups for service-ticket equipment fields."""
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.sql.elements import ColumnElement
 
 from data import schema
-from data.base import NameOption, Query
+from data.base import NameOption, Query, Repository
+
+# Stock floors at zero.
+decrement_probe_quantity = text("""
+    UPDATE dbo.tblMetrologyProbes
+    SET CurrentQuantity = CASE WHEN CurrentQuantity > :quantity THEN CurrentQuantity - :quantity ELSE 0 END
+    WHERE ID = :probe_id
+""")
+
+
+def needs_reorder() -> tuple[ColumnElement[bool], ...]:
+    """Conditions for a stocked probe that has run low and isn't on order yet."""
+    probes = schema.metrology_probes
+    return (
+        probes.c.CurrentQuantity <= probes.c.ReorderQuantity,
+        probes.c.ReorderQuantity > 0,
+        probes.c.IsOrdered == 0,
+    )
+
+
+class MetrologyProbes(Repository):
+    table = schema.metrology_probes
+
+    def any_need_reorder(self, probe_ids: list[int]) -> bool:
+        statement = select(self.table.c.ID).where(self.table.c.ID.in_(probe_ids), *needs_reorder()).limit(1)
+        with self.engine.connect() as connection:
+            return connection.execute(statement).first() is not None
+
+    def decrement_current_quantity(self, probe_id: int, quantity: int) -> None:
+        if quantity < 1:
+            raise ValueError("Decrement quantity must be positive")
+        with self.engine.begin() as connection:
+            connection.execute(decrement_probe_quantity, {"probe_id": probe_id, "quantity": quantity})
 
 
 class MetrologyMachineList(Query):

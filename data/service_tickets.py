@@ -8,6 +8,7 @@ from sqlalchemy import NVARCHAR, cast, func, select, text
 
 from data import schema
 from data.base import Repository
+from data.metrology_equipment import decrement_probe_quantity
 from data.service_ticket_notes import add_status_note
 
 _view = schema.service_ticket_list
@@ -171,12 +172,20 @@ class ServiceTickets(Repository):
 
     def update(self, *, TicketID: int, TicketName: str, TicketDetails: str | None,
                AssigneeID: int | None, StatusID: int, DueDate: date, UpdatedBy: str,
-               StatusNote: str | None = None) -> None:
+               StatusNote: str | None = None,
+               BrokenProbes: list[tuple[int, int]] | None = None) -> None:
         values = locals().copy()
         del values["self"]
         del values["StatusNote"]
+        del values["BrokenProbes"]
+        if any(quantity < 1 for _, quantity in BrokenProbes or ()):
+            raise ValueError("Decrement quantity must be positive")
         with self.engine.begin() as connection:
             connection.execute(_update_ticket, values).close()
+            for probe_id, quantity in BrokenProbes or ():
+                connection.execute(
+                    decrement_probe_quantity, {"probe_id": probe_id, "quantity": quantity},
+                ).close()
             if StatusNote:
                 connection.execute(
                     add_status_note,

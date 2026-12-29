@@ -8,7 +8,10 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from data.database import get_engine
+from data.email_probes import ReorderProbeEmail
 from data.email_service_tickets import SERVICE_TICKET_EMAILS
+
+_LOCAL_EMAILS = {**SERVICE_TICKET_EMAILS, "REORDER_PROBE": ReorderProbeEmail}
 
 
 @dataclass(frozen=True)
@@ -55,7 +58,6 @@ _PROCEDURES.update({
     "ADD_PROG_TASK_MODEL_REQUEST": _EmailProcedure("spEMAIL_GetNewTaskModelRequestEmail", ("task_id",)),
     "SCHEDULE_UPDATE_MESSAGE": _EmailProcedure("spEMAIL_ScheduleUpdateEmailMessage", ("run_id",)),
     "SCHEDULE_CHANGE": _EmailProcedure("spEMAIL_ScheduleChangeNotification", ("schedule_change_id",)),
-    "REORDER_PROBE": _EmailProcedure("spEMAIL_GetProbeReOrderEmail", ("site_id",)),
     "PURCHASE_ORDER_ADD": _EmailProcedure("spEMAIL_GetNewPurchaseOrderEMail", ("purchase_order_id", "user_id")),
     "PURCHASE_ORDER_UPDATE": _EmailProcedure(
         "spEMAIL_GetPurchaseOrderUpdateMail", ("purchase_order_id", "completion_note_id"),
@@ -91,8 +93,8 @@ class EmailMessages:
         self._engine = engine
 
     def render(self, event: str, **parameters: Any) -> str:
-        if event in SERVICE_TICKET_EMAILS:
-            renderer = SERVICE_TICKET_EMAILS[event]
+        if event in _LOCAL_EMAILS:
+            renderer = _LOCAL_EMAILS[event]
             signature(renderer.render).bind(None, **parameters)
             engine = self._engine if self._engine is not None else get_engine()
             with engine.connect() as connection:

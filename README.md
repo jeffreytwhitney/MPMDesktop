@@ -25,12 +25,12 @@ as sensitive; the database values are Base64-encoded, not encrypted. Both
 
 `EmailService` renders HTML from database templates, then sends it through the
 default account in a configured **classic Outlook for Windows** profile. The
-four service-ticket events render locally; other mapped events still require
-their SQL Server email procedures. Outlook may display security prompts, and a
+four service-ticket events and the probe re-order email render locally; other
+mapped events still require their SQL Server email procedures. Outlook may display security prompts, and a
 successful `Send` means Outlook accepted the message, not that it was delivered.
-The caller supplies the subject and recipient addresses. Adding a service ticket sends its
-notification after the ticket is saved; other ticket and task actions are not
-yet connected.
+The caller supplies the subject and recipient addresses. Adding or editing a service
+ticket, or adding a note, sends a notification after the save; other ticket and task
+actions are not yet connected.
 
 ```python
 from lib.email_sender import EmailService
@@ -79,6 +79,18 @@ removes the type filter. Exclude Gaging still applies when a type is selected.
 
 Double-click a row to edit the ticket. Only metrology users can change status or
 assignee, or add notes. Completed and cancelled tickets are read-only.
+
+Completing a CMM Down or Contracer Down ticket also records the probes replaced.
+The ticket's broken probe is preselected with a count of 1; blank or zero rows are
+ignored. Saving reduces `tblMetrologyProbes.CurrentQuantity` (never below zero).
+If a replaced probe is then at or below its `ReorderQuantity`, the site's metrology
+address is emailed `REORDER_PROBE`, listing all the site's probes that need
+ordering. Probes marked `IsOrdered` or with no reorder quantity are skipped.
+
+Adding a note emails `ADD_SERVICE_NOTE`; saving changes to the subject, details,
+status or assignee emails `UPDATE_SERVICE_TICKET`. Both go to the site's metrology
+address and the ticket department's `CellLeadCCList` (omitted for the Metrology
+department), with the ticket's Carbon Copy List on CC.
 
 ## Refreshing
 

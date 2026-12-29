@@ -6,6 +6,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.dialects import mssql
 
 from data import database, repositories, schema
+from data.email_messages import EmailMessages
+from data.metrology_equipment import MetrologyProbes
 from data.service_tickets import ServiceTicketList
 from data.users import UserList
 from lib.db import DatabaseConnection
@@ -149,6 +151,57 @@ def test_service_ticket_notes_use_straight_sql_with_bound_parameters():
     assert set(statement._bindparams) == set(values)
     assert "INSERT INTO dbo.tblServiceNotes" in str(statement)
     assert "EXEC " not in str(statement)
+
+
+def test_probe_reorder_check_and_email_body():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS dbo")
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblMetrologyProbes" '
+            "(ID INTEGER, SiteID INTEGER, ProbeName TEXT, CurrentQuantity INTEGER, "
+            "ReorderQuantity INTEGER, IsOrdered INTEGER)"
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblMetrologyProbes" VALUES (?, ?, ?, ?, ?, ?)',
+            [(1, 2, "Low", 2, 3, 0), (2, 2, "Equal", 3, 3, 0), (3, 2, "Plenty", 4, 3, 0),
+             (4, 2, "Ordered", 0, 3, 1), (5, 2, "Unstocked", 0, 0, 0), (6, 1, "Other site", 0, 3, 0)],
+        )
+        connection.exec_driver_sql(
+            'CREATE TABLE dbo."tblEMailMessageTemplate" (EventName TEXT, EMailMessageTemplate TEXT)'
+        )
+        connection.exec_driver_sql(
+            'INSERT INTO dbo."tblEMailMessageTemplate" VALUES (?, ?)',
+            [("REORDER_PROBE", "[CountOfProbes] [SITECODE] [ProbeRows]"),
+             ("REORDER_PROBE_ROW", "<[ProbeName]:[CurrentStock]/[ReorderThreshold]>")],
+        )
+    probes = MetrologyProbes(engine)
+    assert probes.any_need_reorder([1]) and probes.any_need_reorder([3, 2])
+    assert not probes.any_need_reorder([3, 4, 5])
+    assert EmailMessages(engine).render("REORDER_PROBE", site_id=2) == "2 ANK <Equal:3/3><Low:2/3>"
+    engine.dispose()
+
+
+def test_probe_decrement_floors_at_zero_and_joins_ticket_update():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS dbo")
+        connection.exec_driver_sql('CREATE TABLE dbo."tblMetrologyProbes" (ID INTEGER, CurrentQuantity INTEGER)')
+        connection.exec_driver_sql('INSERT INTO dbo."tblMetrologyProbes" VALUES (1, 5), (2, 5)')
+    MetrologyProbes(engine).decrement_current_quantity(1, 2)
+    MetrologyProbes(engine).decrement_current_quantity(2, 9)
+    with engine.connect() as connection:
+        rows = connection.exec_driver_sql('SELECT CurrentQuantity FROM dbo."tblMetrologyProbes" ORDER BY ID')
+        assert [row[0] for row in rows] == [3, 0]
+    engine.dispose()
+
+    engine, _, connection = fake_engine()
+    repositories.ServiceTickets(engine).update(
+        TicketID=42, TicketName="Name", TicketDetails=None, AssigneeID=1, StatusID=5,
+        DueDate=date(2027, 1, 5), UpdatedBy="00123", BrokenProbes=[(7, 2)],
+    )
+    assert engine.begin.call_count == 1
+    assert connection.execute.call_args.args[1] == {"probe_id": 7, "quantity": 2}
 
 
 def test_service_ticket_insert_rolls_back_without_identity():
