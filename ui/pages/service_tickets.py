@@ -8,7 +8,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -134,13 +133,6 @@ class ServiceTicketsPage(QWidget):
         controls.addWidget(self.show_completed_checkbox)
         controls.addWidget(self.exclude_gaging_checkbox)
         controls.addStretch()
-        controls.addWidget(QLabel("Rows per page:"))
-
-        self.page_size_combo = QComboBox()
-        self.page_size_combo.addItems(["25", "50", "100", "250"])
-        self.page_size_combo.setCurrentText("25")
-        self.page_size_combo.currentTextChanged.connect(self._page_size_changed)
-        controls.addWidget(self.page_size_combo)
         layout.addLayout(controls)
 
         self.table = QTableWidget()
@@ -211,6 +203,7 @@ class ServiceTicketsPage(QWidget):
 
         self.pagination = PaginationWidget()
         self.pagination.page_requested.connect(self.go_to_page)
+        self.pagination.page_size_combo.currentTextChanged.connect(self._page_size_changed)
         self.first_button = self.pagination.first_button
         self.previous_button = self.pagination.previous_button
         self.next_button = self.pagination.next_button

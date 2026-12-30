@@ -158,11 +158,6 @@ class UsersDialog(AdminDialog):
         self.include_inactive.toggled.connect(self._filter_changed)
         controls.addWidget(self.include_inactive)
         controls.addStretch()
-        controls.addWidget(QLabel("Rows per page:"))
-        self.page_size_combo = QComboBox()
-        self.page_size_combo.addItems(["25", "50", "100", "250"])
-        self.page_size_combo.currentTextChanged.connect(self._page_size_changed)
-        controls.addWidget(self.page_size_combo)
         self.content_layout.addLayout(controls)
 
         self.table = QTableWidget(1, 5)
@@ -190,6 +185,7 @@ class UsersDialog(AdminDialog):
 
         self.pagination = PaginationWidget()
         self.pagination.page_requested.connect(self.go_to_page)
+        self.pagination.page_size_combo.currentTextChanged.connect(self._page_size_changed)
         self.summary_label = self.pagination.summary_label
         self.content_layout.addWidget(self.pagination)
         try:

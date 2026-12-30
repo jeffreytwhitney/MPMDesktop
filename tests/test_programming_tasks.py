@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6.QtWidgets import QLabel
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import mssql
 
@@ -229,6 +230,59 @@ def test_page_filters_navigation_summary_and_links(qtbot, page_data, monkeypatch
     page_data.site = 2
     page.reload()
     assert page_data.queries[-1]["site_id"] == 2
+
+
+def test_task_page_size_selection_resets_page_and_refreshes(qtbot, page_data):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.reload()
+    page.pagination.next_button.click()
+    assert page_data.queries[-1]["page"] == 2
+    page.pagination.page_size_combo.setCurrentText("50")
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: page_data.queries[-1]["page_size"] == 50, timeout=1500)
+    assert page_data.queries[-1]["page"] == 1
+
+
+def test_compact_task_grid_and_summary(qtbot, page_data):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(1880, 850)
+    page.show()
+    page.reload()
+    records = [
+        {"TaskType": f"Type {number}", "NotStartedCount": 1, "TotalByType": 1}
+        for number in range(5)
+    ]
+    records.append({"TaskType": "TOTAL", "NotStartedCount": 5, "TotalByType": 5})
+    page._populate_summary(records)
+    page._populate_table([{
+        "ID": number, "ProjectID": 60, "ProjectTicketNumber": "P-60",
+        "ProjectName": "Project", "TaskName": "Part",
+    } for number in range(1, 26)])
+    qtbot.waitExposed(page)
+
+    assert all(label.text() != "Metrology Programming Tasks" for label in page.findChildren(QLabel))
+    assert page.summary.width() < 500
+    assert page.summary.viewport().height() == sum(page.summary.rowHeight(i) for i in range(6))
+    for row in range(6):
+        assert page.summary.item(row, 5).background().color().name() == "#505050"
+    for column in range(7):
+        assert page.summary.item(5, column).background().color().name() == "#505050"
+        assert page.summary.item(5, column).foreground().color().name() == "#ffffff"
+    assert page.summary.horizontalHeaderItem(5).background().color().name() == "#505050"
+    for column in (0, 1, 2):
+        button = page.table.cellWidget(1, column)
+        assert not button.icon().isNull()
+        assert not button.text()
+        assert button.toolTip()
+    for column in (3, 4, 5):
+        assert page.table.item(1, column).text() == ""
+        assert page.table.cellWidget(1, column).text()
+    assert page.table.rowHeight(1) == 20
+    assert page.table.rowViewportPosition(25) + page.table.rowHeight(25) <= page.table.viewport().height()
+    page._populate_summary([])
+    assert page.summary.viewport().height() == 0
 
 
 def test_filter_preference_save_failure_restores_selection(qtbot, page_data, monkeypatch):

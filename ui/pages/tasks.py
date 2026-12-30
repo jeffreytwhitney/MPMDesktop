@@ -6,11 +6,11 @@ from datetime import date, datetime
 from html import escape
 from urllib.parse import urlencode
 
-from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QMessageBox, QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from data.departments import DepartmentList
@@ -25,6 +25,19 @@ from ui.dialogs.programming_tasks import (
     EditProgrammingTicketDialog,
 )
 from ui.pagination import PaginationWidget
+
+
+def _clock_icon() -> QIcon:
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor("#808080"), 2.5))
+    painter.drawEllipse(4, 4, 24, 24)
+    painter.drawLine(16, 8, 16, 16)
+    painter.drawLine(16, 16, 21, 19)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def task_color(record: dict, today: date | None = None) -> str | None:
@@ -81,7 +94,6 @@ class TasksPage(QWidget):
         layout.setContentsMargins(12, 12, 12, 2)
         top = QHBoxLayout()
         filters = QVBoxLayout()
-        filters.addWidget(QLabel("Metrology Programming Tasks"))
         self.include_not_scheduled = QCheckBox("Include Not Scheduled")
         self.show_completed = QCheckBox("Show Completed")
         self.exclude_waiting = QCheckBox("Exclude Waiting")
@@ -100,20 +112,15 @@ class TasksPage(QWidget):
         self.summary.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.summary.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.summary.verticalHeader().setVisible(False)
-        self.summary.verticalHeader().setDefaultSectionSize(22)
+        self.summary.verticalHeader().setMinimumSectionSize(18)
+        self.summary.verticalHeader().setDefaultSectionSize(20)
         self.summary.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.summary.setFixedWidth(500)
-        self.summary.setMaximumHeight(180)
+        self.summary.setFixedWidth(370)
+        self.summary.horizontalHeaderItem(5).setBackground(QColor("#505050"))
+        self.summary.horizontalHeaderItem(5).setForeground(QColor("#ffffff"))
+        self._resize_summary()
         top.addWidget(self.summary)
         layout.addLayout(top)
-        controls = QHBoxLayout()
-        controls.addStretch()
-        controls.addWidget(QLabel("Rows per page:"))
-        self.page_size_combo = QComboBox()
-        self.page_size_combo.addItems(["25", "50", "100", "250"])
-        self.page_size_combo.currentTextChanged.connect(self._page_size_changed)
-        controls.addWidget(self.page_size_combo)
-        layout.addLayout(controls)
 
         self.table = QTableWidget(1, len(self.HEADERS))
         self.table.setHorizontalHeaderLabels(self.HEADERS)
@@ -123,6 +130,14 @@ class TasksPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setMinimumSectionSize(18)
+        self.table.verticalHeader().setDefaultSectionSize(20)
+        self.table.setRowHeight(0, 28)
+        self.action_icons = (
+            self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon),
+            _clock_icon(),
+            self.style().standardIcon(QStyle.StandardPixmap.SP_FileLinkIcon),
+        )
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
@@ -153,6 +168,7 @@ class TasksPage(QWidget):
         layout.addWidget(self.table)
         self.pagination = PaginationWidget()
         self.pagination.page_requested.connect(self.go_to_page)
+        self.pagination.page_size_combo.currentTextChanged.connect(self._page_size_changed)
         layout.addWidget(self.pagination)
 
     def _load_options(self, site_id):
@@ -263,7 +279,7 @@ class TasksPage(QWidget):
         except Exception:
             self.logger.exception("Unable to load programming tasks")
             self.table.setRowCount(1)
-            self.summary.setRowCount(0)
+            self._populate_summary([])
             self._summary_site_id = None
             self.total_rows = 0
             self.current_page = 1
@@ -278,7 +294,17 @@ class TasksPage(QWidget):
         for row, record in enumerate(records):
             for column, field in enumerate(fields):
                 value = record.get(field)
-                self.summary.setItem(row, column, QTableWidgetItem("" if value is None else str(value)))
+                item = QTableWidgetItem("" if value is None else str(value))
+                if column == 5 or record.get("TaskType") == "TOTAL":
+                    item.setBackground(QColor("#505050"))
+                    item.setForeground(QColor("#ffffff"))
+                self.summary.setItem(row, column, item)
+        self._resize_summary()
+
+    def _resize_summary(self):
+        header_height = self.summary.horizontalHeader().sizeHint().height()
+        rows_height = sum(self.summary.rowHeight(row) for row in range(self.summary.rowCount()))
+        self.summary.setFixedHeight(min(180, header_height + rows_height + 2 * self.summary.frameWidth()))
 
     def _populate_table(self, records):
         self.table.setRowCount(1)
@@ -287,12 +313,17 @@ class TasksPage(QWidget):
             color = task_color(record)
             task_id, ticket_id = record.get("ID"), record.get("ProjectID")
             for column, title, action in (
-                (0, "Note", lambda checked=False, task=task_id: self._open_dialog(AddProgrammingNoteDialog, task)),
-                (1, "Time", lambda checked=False, task=task_id: self._open_dialog(AddProgrammingTimeDialog, task)),
-                (2, "1F", lambda checked=False, part=record.get("TaskNameSearch") or record.get("TaskName"):
+                (0, "Add Note", lambda checked=False, task=task_id: self._open_dialog(AddProgrammingNoteDialog, task)),
+                (1, "Add Time", lambda checked=False, task=task_id: self._open_dialog(AddProgrammingTimeDialog, task)),
+                (2, "Open in 1Factory", lambda checked=False, part=record.get("TaskNameSearch") or record.get("TaskName"):
                  self._open_1factory(part)),
             ):
-                button = QPushButton(title)
+                button = QToolButton()
+                button.setAutoRaise(True)
+                button.setIcon(self.action_icons[column])
+                button.setIconSize(QSize(14, 14))
+                button.setToolTip(title)
+                button.setAccessibleName(title)
                 button.clicked.connect(action)
                 self.table.setCellWidget(row, column, button)
             fields = (
@@ -306,17 +337,20 @@ class TasksPage(QWidget):
                 if field == "ManualDueDate":
                     value = "Yes" if value == 1 else "No"
                 text = "" if value is None else str(value)
-                item = QTableWidgetItem(text)
+                has_link = column in (3, 4, 5) and bool(text)
+                item = QTableWidgetItem("" if has_link else text)
                 if color:
                     item.setForeground(QColor(color))
                 item.setToolTip(text)
                 self.table.setItem(row, column, item)
-                if column in (3, 4, 5) and text:
+                if has_link:
                     target = ticket_id if column in (3, 4) else task_id
                     dialog = EditProgrammingTicketDialog if column in (3, 4) else EditProgrammingTaskDialog
                     link = QLabel()
-                    link.setText(f'<a href="open" style="color: {color or "#2865b0"}">{escape(text)}</a>')
+                    style = f' style="color: {color}"' if color else ""
+                    link.setText(f'<a href="open"{style}>{escape(text)}</a>')
                     link.setToolTip(text)
+                    link.setAccessibleName(text)
                     link.linkActivated.connect(lambda _, d=dialog, record_id=target: self._open_dialog(d, record_id))
                     self.table.setCellWidget(row, column, link)
 

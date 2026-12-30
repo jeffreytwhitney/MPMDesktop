@@ -500,14 +500,15 @@ def test_footer_centers_pagination(ticket_page, qtbot):
 
     def check_layout():
         left = page.first_button.mapTo(page, page.first_button.rect().topLeft()).x()
-        right = page.summary_label.mapTo(page, page.summary_label.rect().topRight()).x()
+        combo = page.pagination.page_size_combo
+        right = combo.mapTo(page, combo.rect().topRight()).x()
         assert abs((left + right) / 2 - page.width() / 2) <= 3
 
     check_layout()
     page.resize(1400, 650)
     qtbot.wait(20)
     check_layout()
-    page.page_size_combo.setCurrentText("100")
+    page.pagination.page_size_combo.setCurrentText("100")
     qtbot.wait(20)
     check_layout()
 
@@ -703,10 +704,10 @@ def test_pagination_boundaries_and_page_size(ticket_page, ticket_database):
     assert not page.next_button.isEnabled()
     page.go_to_page(999)
     assert page.current_page == 3
-    page.first_button.click()
     page.go_to_page(-5)
     assert page.current_page == 1
-    page.page_size_combo.setCurrentText("50")
+    page.next_button.click()
+    page.pagination.page_size_combo.setCurrentText("50")
     assert page.current_page == 1
     assert ticket_database.queries[-1]["page"] == 1
     assert ticket_database.queries[-1]["page_size"] == 50

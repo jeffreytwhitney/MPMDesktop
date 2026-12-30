@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QWidget
 
 if TYPE_CHECKING:
     from PyQt6.QtCore import pyqtBoundSignal
@@ -41,6 +41,11 @@ class PaginationWidget(QWidget):
         self.summary_label = QLabel()
         self.buttons_layout.addSpacing(12)
         self.buttons_layout.addWidget(self.summary_label)
+        self.buttons_layout.addSpacing(12)
+        self.buttons_layout.addWidget(QLabel("Rows per page:"))
+        self.page_size_combo = QComboBox()
+        self.page_size_combo.addItems(["25", "50", "100", "250"])
+        self.buttons_layout.addWidget(self.page_size_combo)
         layout.addLayout(self.buttons_layout)
         layout.addStretch()
 

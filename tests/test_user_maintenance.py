@@ -185,6 +185,9 @@ def test_list_filters_pagination_site_and_double_click(qtbot, ui_data, monkeypat
     assert dialog.table.item(1, 0).text() == "Able, Ada"
     dialog.pagination.next_button.click()
     assert ui_data.queries[-1]["page"] == 2
+    dialog.pagination.page_size_combo.setCurrentText("50")
+    assert ui_data.queries[-1]["page"] == 1
+    assert ui_data.queries[-1]["page_size"] == 50
     dialog.include_inactive.setChecked(True)
     dialog.type_filter.setCurrentIndex(1)
     dialog.department_filter.setCurrentIndex(1)
@@ -280,6 +283,11 @@ def test_editor_shows_duplicate_error_without_closing(qtbot, ui_data, monkeypatc
 def test_shared_pagination_handles_many_pages_and_emits_requested_page(qtbot):
     widget = PaginationWidget()
     qtbot.addWidget(widget)
+    assert [widget.page_size_combo.itemText(i) for i in range(widget.page_size_combo.count())] == [
+        "25", "50", "100", "250",
+    ]
+    assert widget.page_size_combo.currentText() == "25"
+    assert widget.page_size_combo.parentWidget() is widget
     widget.update_page(6, 10, 250, 25)
     assert [button.text() for button in widget.page_buttons] == ["4", "5", "6", "7", "8"]
     assert widget.summary_label.text() == "Showing 126-150 of 250"
