@@ -1,6 +1,7 @@
 import logging
 
 from PyQt6.QtCore import QSize, QSignalBlocker, Qt, QTimer
+from PyQt6.QtGui import QResizeEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,6 +21,7 @@ from PyQt6.QtWidgets import (
 
 from ui.dialogs.add_service_ticket import AddServiceTicketDialog
 from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
+from ui.pagination import PaginationWidget
 from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
 from data.service_types import ServiceTypeList
@@ -61,7 +63,7 @@ class FittingHeader(QHeaderView):
         finally:
             self._adjusting = False
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         self.fit_columns()
 
@@ -92,7 +94,6 @@ class FittingHeader(QHeaderView):
 
 
 class ServiceTicketsPage(QWidget):
-    PAGE_BUTTONS = 5
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.logger = logging.getLogger("MPMDesktop.ServiceTickets")
@@ -208,41 +209,15 @@ class ServiceTicketsPage(QWidget):
             )
         layout.addWidget(self.table)
 
-        footer = QHBoxLayout()
-        footer.addStretch()
-        pagination = QHBoxLayout()
-
-        self.first_button = QPushButton("|<")
-        self.previous_button = QPushButton("<")
-        self.next_button = QPushButton(">")
-        self.last_button = QPushButton(">|")
-
-        self.first_button.setToolTip("First page")
-        self.previous_button.setToolTip("Previous page")
-        self.next_button.setToolTip("Next page")
-        self.last_button.setToolTip("Last page")
-
-        self.first_button.clicked.connect(lambda: self.go_to_page(1))
-        self.previous_button.clicked.connect(lambda: self.go_to_page(self.current_page - 1))
-        self.next_button.clicked.connect(lambda: self.go_to_page(self.current_page + 1))
-        self.last_button.clicked.connect(self.go_to_last_page)
-
-        pagination.addWidget(self.first_button)
-        pagination.addWidget(self.previous_button)
-
-        self.page_button_layout = pagination
-        self.page_buttons: list[QPushButton] = []
-
-        pagination.addWidget(self.next_button)
-        pagination.addWidget(self.last_button)
-
-        self.summary_label = QLabel()
-        pagination.addSpacing(12)
-        pagination.addWidget(self.summary_label)
-
-        footer.addLayout(pagination)
-        footer.addStretch()
-        layout.addLayout(footer)
+        self.pagination = PaginationWidget()
+        self.pagination.page_requested.connect(self.go_to_page)
+        self.first_button = self.pagination.first_button
+        self.previous_button = self.pagination.previous_button
+        self.next_button = self.pagination.next_button
+        self.last_button = self.pagination.last_button
+        self.page_buttons = self.pagination.page_buttons
+        self.summary_label = self.pagination.summary_label
+        layout.addWidget(self.pagination)
 
     def _add_service_ticket(self) -> None:
         try:
@@ -444,36 +419,4 @@ class ServiceTicketsPage(QWidget):
         self.go_to_page(total_pages)
 
     def _update_pagination(self, total_pages: int) -> None:
-        for button in self.page_buttons:
-            self.page_button_layout.removeWidget(button)
-            button.deleteLater()
-        self.page_buttons.clear()
-
-        if total_pages <= self.PAGE_BUTTONS:
-            start_page = 1
-            end_page = total_pages
-        else:
-            half = self.PAGE_BUTTONS // 2
-            start_page = max(1, self.current_page - half)
-            end_page = min(total_pages, start_page + self.PAGE_BUTTONS - 1)
-            if end_page - start_page + 1 < self.PAGE_BUTTONS:
-                start_page = max(1, end_page - self.PAGE_BUTTONS + 1)
-
-        for page in range(start_page, end_page + 1):
-            button = QPushButton(str(page))
-            button.setCheckable(True)
-            button.setChecked(page == self.current_page)
-            button.setFixedWidth(36)
-            button.clicked.connect(lambda checked=False, p=page: self.go_to_page(p))
-            next_index = self.page_button_layout.indexOf(self.next_button)
-            self.page_button_layout.insertWidget(next_index, button)
-            self.page_buttons.append(button)
-
-        self.first_button.setEnabled(self.current_page > 1)
-        self.previous_button.setEnabled(self.current_page > 1)
-        self.next_button.setEnabled(self.current_page < total_pages)
-        self.last_button.setEnabled(self.current_page < total_pages)
-
-        first_row = (self.current_page - 1) * self.page_size + 1 if self.total_rows else 0
-        last_row = min(self.current_page * self.page_size, self.total_rows)
-        self.summary_label.setText(f"Showing {first_row}-{last_row} of {self.total_rows}")
+        self.pagination.update_page(self.current_page, total_pages, self.total_rows, self.page_size)

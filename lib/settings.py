@@ -41,6 +41,36 @@ def get_dark_mode() -> bool:
     return value == "1"
 
 
+def get_task_preferences() -> tuple[int | None, bool]:
+    raw_assignee = os.getenv("MPMD_TASKS_ASSIGNED_TO_DEFAULT", "").strip()
+    try:
+        assignee = int(raw_assignee) if raw_assignee else None
+        if assignee == 0:
+            assignee = None
+        if assignee is not None and assignee < -1:
+            raise ValueError
+    except ValueError:
+        logging.getLogger("MPMDesktop.Settings").warning("Invalid task assignee preference")
+        assignee = None
+    waiting = os.getenv("MPMD_TASKS_EXCLUDE_WAITING", "0").strip()
+    if waiting not in ("0", "1"):
+        logging.getLogger("MPMDesktop.Settings").warning("Invalid exclude-waiting preference")
+        waiting = "0"
+    return assignee, waiting == "1"
+
+
+def save_task_assignee(assignee: int | None) -> None:
+    if assignee is not None and (not isinstance(assignee, int) or assignee == 0 or assignee < -1):
+        raise ValueError("Invalid task assignee preference")
+    _save_app_settings({"MPMD_TASKS_ASSIGNED_TO_DEFAULT": str(assignee) if assignee is not None else ""})
+
+
+def save_task_exclude_waiting(exclude: bool) -> None:
+    if not isinstance(exclude, bool):
+        raise ValueError("Invalid exclude-waiting preference")
+    _save_app_settings({"MPMD_TASKS_EXCLUDE_WAITING": "1" if exclude else "0"})
+
+
 def get_settings() -> Settings:
     return Settings(
         log_level=get_log_level(),

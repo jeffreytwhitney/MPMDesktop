@@ -56,8 +56,8 @@ def add_ticket_dependencies(monkeypatch):
         ("Sites", state.sites), ("EmailService", state.email),
     ):
         monkeypatch.setattr(module, name, Mock(return_value=instance))
-    monkeypatch.setattr(module, "get_site_id", lambda: 7)
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.add_service_ticket.get_site_id", lambda: 7)
+    monkeypatch.setattr("ui.dialogs.add_service_ticket.get_current_user", lambda: SimpleNamespace(
         id=101, department_id=10, is_active=1, employee_number="00123",
     ))
     monkeypatch.setattr(module.QMessageBox, "warning", state.warning)
@@ -354,13 +354,11 @@ def test_notification_failure_does_not_duplicate_saved_ticket(
 
 def test_ticket_email_renders_new_ticket_message(
         add_ticket_dialog, add_ticket_dependencies, monkeypatch):
-    from ui.dialogs import add_service_ticket as module
-
     messages = Mock()
     messages.render.return_value = "<p>New ticket</p>"
     sender = Mock()
     service = EmailService(messages=messages, sender=sender)
-    monkeypatch.setattr(module, "EmailService", lambda: service)
+    monkeypatch.setattr("ui.dialogs.add_service_ticket.EmailService", lambda: service)
     dialog = add_ticket_dialog
     dialog.ticket_type_combo.setCurrentText("Gaging")
     dialog.subject.setText("Machine issue")
@@ -432,9 +430,7 @@ def test_add_ticket_equipment_failure_blocks_save_and_allows_retry(
     SimpleNamespace(is_active=1, employee_number=""),
 ])
 def test_add_ticket_requires_current_audit_user(add_ticket_dependencies, monkeypatch, user):
-    from ui.dialogs import add_service_ticket as module
-
-    monkeypatch.setattr(module, "get_current_user", lambda: user)
+    monkeypatch.setattr("ui.dialogs.add_service_ticket.get_current_user", lambda: user)
     with pytest.raises(ValueError, match="active current user"):
         AddServiceTicketDialog()
     add_ticket_dependencies.tickets.add.assert_not_called()
@@ -443,8 +439,6 @@ def test_add_ticket_requires_current_audit_user(add_ticket_dependencies, monkeyp
 @pytest.mark.parametrize("accepted", [True, False])
 def test_add_ticket_button_opens_dialog_and_refreshes_only_after_save(
         qtbot, ticket_page, ticket_database, monkeypatch, accepted):
-    from ui.pages import service_tickets as module
-
     page = ticket_page
     page.go_to_page(2)
     page.ticket_name_filter.setText("existing filter")
@@ -453,7 +447,7 @@ def test_add_ticket_button_opens_dialog_and_refreshes_only_after_save(
     dialog = Mock()
     dialog.exec.return_value = QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
     factory = Mock(return_value=dialog)
-    monkeypatch.setattr(module, "AddServiceTicketDialog", factory)
+    monkeypatch.setattr("ui.pages.service_tickets.AddServiceTicketDialog", factory)
     assert not page.add_ticket_button.icon().isNull()
     assert page.add_ticket_button.geometry().right() < page.show_completed_checkbox.geometry().left()
     qtbot.mouseClick(page.add_ticket_button, Qt.MouseButton.LeftButton)
@@ -468,7 +462,7 @@ def test_add_ticket_button_opens_dialog_and_refreshes_only_after_save(
 def test_add_ticket_load_error_is_reported(ticket_page, monkeypatch, caplog):
     from ui.pages import service_tickets as module
 
-    monkeypatch.setattr(module, "AddServiceTicketDialog", Mock(side_effect=RuntimeError("Unavailable")))
+    monkeypatch.setattr("ui.pages.service_tickets.AddServiceTicketDialog", Mock(side_effect=RuntimeError("Unavailable")))
     warning = Mock()
     monkeypatch.setattr(module.QMessageBox, "warning", warning)
     ticket_page._add_service_ticket()
@@ -505,8 +499,8 @@ def test_footer_centers_pagination(ticket_page, qtbot):
     page = ticket_page
 
     def check_layout():
-        left = page.first_button.geometry().left()
-        right = page.summary_label.geometry().right()
+        left = page.first_button.mapTo(page, page.first_button.rect().topLeft()).x()
+        right = page.summary_label.mapTo(page, page.summary_label.rect().topRight()).x()
         assert abs((left + right) / 2 - page.width() / 2) <= 3
 
     check_layout()
@@ -600,8 +594,6 @@ def test_exclude_gaging_refreshes_and_resets_page(ticket_page, ticket_database):
 
 
 def test_ticket_type_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
-    from ui.pages import service_tickets
-
     page = ticket_page
     assert [page.ticket_type_filter.itemText(i) for i in range(page.ticket_type_filter.count())] == [
         "", "CMM Down", "Gaging",
@@ -613,7 +605,7 @@ def test_ticket_type_filter_and_site_change(qtbot, ticket_page, ticket_database,
     page.exclude_gaging_checkbox.setChecked(True)
     assert ticket_database.queries[-1]["ticket_type_id"] == 3
     assert ticket_database.queries[-1]["exclude_gaging"] is True
-    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    monkeypatch.setattr("ui.pages.service_tickets.get_site_id", lambda: 8)
     page.refresh_data()
     assert page.ticket_type_filter.currentData() == 3
     assert page.ticket_type_filter.count() == 3
@@ -624,8 +616,6 @@ def test_ticket_type_filter_and_site_change(qtbot, ticket_page, ticket_database,
 
 
 def test_submitter_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
-    from ui.pages import service_tickets
-
     page = ticket_page
     assert [page.submitter_filter.itemText(i) for i in range(page.submitter_filter.count())] == [
         "", "Alice", "Bob",
@@ -640,7 +630,7 @@ def test_submitter_filter_and_site_change(qtbot, ticket_page, ticket_database, m
     page.refresh_data()
     assert ticket_database.queries[-1]["submitter_id"] is None
     page.submitter_filter.setCurrentIndex(1)
-    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    monkeypatch.setattr("ui.pages.service_tickets.get_site_id", lambda: 8)
     page.refresh_data()
     assert [page.submitter_filter.itemText(i) for i in range(page.submitter_filter.count())] == [
         "", "Carol",
@@ -651,8 +641,6 @@ def test_submitter_filter_and_site_change(qtbot, ticket_page, ticket_database, m
 
 
 def test_assignee_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
-    from ui.pages import service_tickets
-
     page = ticket_page
     assert [page.assignee_filter.itemText(i) for i in range(page.assignee_filter.count())] == [
         "", "Unassigned", "Alpha, Bea", "Zulu, Amy",
@@ -666,7 +654,7 @@ def test_assignee_filter_and_site_change(qtbot, ticket_page, ticket_database, mo
     page.refresh_data()
     assert ticket_database.queries[-1]["assignee_id"] == 200
     assert ticket_database.queries[-1]["unassigned"] is False
-    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    monkeypatch.setattr("ui.pages.service_tickets.get_site_id", lambda: 8)
     page.refresh_data()
     assert page.assignee_filter.currentData() == 200
     assert page.assignee_filter.count() == 4
@@ -678,8 +666,6 @@ def test_assignee_filter_and_site_change(qtbot, ticket_page, ticket_database, mo
 
 
 def test_department_filter_and_site_change(qtbot, ticket_page, ticket_database, monkeypatch):
-    from ui.pages import service_tickets
-
     page = ticket_page
     assert [page.department_filter.itemText(i) for i in range(page.department_filter.count())] == [
         "", "Assembly", "Weld",
@@ -695,7 +681,7 @@ def test_department_filter_and_site_change(qtbot, ticket_page, ticket_database, 
     assert page.department_filter.currentText() == ""
     assert ticket_database.queries[-1]["department_id"] is None
     page.department_filter.setCurrentIndex(1)
-    monkeypatch.setattr(service_tickets, "get_site_id", lambda: 8)
+    monkeypatch.setattr("ui.pages.service_tickets.get_site_id", lambda: 8)
     page.refresh_data()
     assert page.department_filter.currentData() is None
     assert page.department_filter.currentText() == ""
@@ -746,8 +732,8 @@ def edit_ticket_dependencies(monkeypatch):
 
     state = SimpleNamespace(tickets=Mock(), notes=Mock(), users=Mock(), statuses=Mock(), warning=Mock(),
                             email=Mock(), reorder=Mock())
-    monkeypatch.setattr(module, "send_service_ticket_email", state.email)
-    monkeypatch.setattr(module, "send_probe_reorder_email", state.reorder)
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.send_service_ticket_email", state.email)
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.send_probe_reorder_email", state.reorder)
     state.ticket = {
         "ID": 42, "TicketNumber": "S-12345", "DepartmentName": "Metrology",
         "InitiatorFullName": "Jeff Whitney", "CarbonCopyEmailList": "jeff@example.test",
@@ -766,11 +752,11 @@ def edit_ticket_dependencies(monkeypatch):
         NameOption(1, "Awaiting Dispatch"), NameOption(2, "Work In Progress"),
         NameOption(3, "Waiting"), NameOption(5, "Complete"), NameOption(6, "Cancelled"),
     ]
-    monkeypatch.setattr(module, "ServiceTickets", Mock(return_value=state.tickets))
-    monkeypatch.setattr(module, "ServiceTicketNotes", Mock(return_value=state.notes))
-    monkeypatch.setattr(module, "UserList", Mock(return_value=state.users))
-    monkeypatch.setattr(module, "ServiceStatusList", Mock(return_value=state.statuses))
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.ServiceTickets", Mock(return_value=state.tickets))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.ServiceTicketNotes", Mock(return_value=state.notes))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.UserList", Mock(return_value=state.users))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.ServiceStatusList", Mock(return_value=state.statuses))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=1,
     ))
     monkeypatch.setattr(module.QMessageBox, "warning", state.warning)
@@ -794,7 +780,10 @@ def test_edit_ticket_history_sections_resize_dialog(qtbot, edit_ticket_dialog):
     assert all(table.isHidden() for table in tables)
     collapsed = dialog.height()
     subject_top = dialog.subject.y()
-    toggles = [button for button in dialog.findChildren(QToolButton) if button.isCheckable()]
+    toggles = [
+        button for button in dialog.findChildren(QToolButton)
+        if isinstance(button, QToolButton) and button.isCheckable()
+    ]
     for table, toggle in zip(tables, toggles, strict=True):
         before = dialog.height()
         toggle.click()
@@ -824,7 +813,7 @@ def test_edit_ticket_restricts_status_and_assignee_for_nonmetrology(
         qtbot, edit_ticket_dependencies, monkeypatch, user_type_id):
     from ui.dialogs import edit_service_ticket as module
 
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=user_type_id,
     ))
     dialog = module.EditServiceTicketDialog(42)
@@ -840,13 +829,13 @@ def test_nonmetrology_user_can_add_notes_and_retry(
         qtbot, edit_ticket_dependencies, monkeypatch, failure):
     from ui.dialogs import edit_service_ticket as module
 
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=3,
     ))
     prompt = Mock()
     prompt.exec.return_value = QDialog.DialogCode.Accepted
     prompt.note.toPlainText.return_value = "New note"
-    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.TicketTextDialog", Mock(return_value=prompt))
     if failure:
         edit_ticket_dependencies.notes.add.side_effect = RuntimeError("Save failed")
     dialog = module.EditServiceTicketDialog(42)
@@ -868,7 +857,7 @@ def test_nonmetrology_user_cannot_save_changed_status_or_assignee(
         qtbot, edit_ticket_dependencies, monkeypatch, field, new_id):
     from ui.dialogs import edit_service_ticket as module
 
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=3,
     ))
     dialog = module.EditServiceTicketDialog(42)
@@ -884,7 +873,7 @@ def test_nonmetrology_user_can_save_subject_without_changing_status_or_assignee(
         qtbot, edit_ticket_dependencies, monkeypatch):
     from ui.dialogs import edit_service_ticket as module
 
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=3,
     ))
     dialog = module.EditServiceTicketDialog(42)
@@ -902,7 +891,7 @@ def test_metrology_user_can_change_status_and_assignee(
         qtbot, edit_ticket_dependencies, monkeypatch, user_type_id):
     from ui.dialogs import edit_service_ticket as module
 
-    monkeypatch.setattr(module, "get_current_user", lambda: SimpleNamespace(
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.get_current_user", lambda: SimpleNamespace(
         is_active=1, employee_number="00123", user_type_id=user_type_id,
     ))
     dialog = module.EditServiceTicketDialog(42)
@@ -943,12 +932,10 @@ def test_edit_ticket_requires_assignee_when_changing_status(
 
 def test_edit_ticket_add_note_refreshes_note_history(
         edit_ticket_dialog, edit_ticket_dependencies, monkeypatch):
-    from ui.dialogs import edit_service_ticket as module
-
     prompt = Mock()
     prompt.exec.return_value = QDialog.DialogCode.Accepted
     prompt.note.toPlainText.return_value = "New note"
-    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.TicketTextDialog", Mock(return_value=prompt))
     edit_ticket_dependencies.tickets.get_notes.return_value = [{"TaskNote": "New note"}]
     edit_ticket_dialog.add_note_button.click()
     edit_ticket_dependencies.notes.add.assert_called_once_with(
@@ -968,12 +955,10 @@ def test_edit_ticket_add_note_refreshes_note_history(
 ])
 def test_edit_ticket_save_emails_with_status_subject(
         edit_ticket_dialog, edit_ticket_dependencies, monkeypatch, status_id, action):
-    from ui.dialogs import edit_service_ticket as module
-
     prompt = Mock()
     prompt.exec.return_value = QDialog.DialogCode.Accepted
     prompt.note.toPlainText.return_value = "Reason"
-    monkeypatch.setattr(module, "TicketTextDialog", Mock(return_value=prompt))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.TicketTextDialog", Mock(return_value=prompt))
     edit_ticket_dialog.subject.setText("Changed")
     edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(status_id))
     edit_ticket_dialog._save()
@@ -986,14 +971,12 @@ def test_edit_ticket_save_emails_with_status_subject(
 @pytest.mark.parametrize("accepted", [True, False])
 def test_edit_ticket_completion_records_replaced_probes(
         edit_ticket_dialog, edit_ticket_dependencies, monkeypatch, accepted):
-    from ui.dialogs import edit_service_ticket as module
-
     edit_ticket_dependencies.ticket.update(
         ServiceType="CMM Down", SiteID=1, TicketTypeID=1, CMMDownBrokenProbeID=8, ProbeName="Old tip",
     )
     probes = Mock()
     probes.get_active_for_service_type.return_value = [NameOption(7, "Ruby")]
-    monkeypatch.setattr(module, "MetrologyProbeList", Mock(return_value=probes))
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.MetrologyProbeList", Mock(return_value=probes))
 
     def fill(prompt):
         assert [(c.currentData(), q.value()) for c, q in prompt.probe_rows] == [(8, 1)]
@@ -1005,7 +988,7 @@ def test_edit_ticket_completion_records_replaced_probes(
         prompt.add_probe_row()
         return QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(module.ProbeCompletionDialog, "exec", fill)
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.ProbeCompletionDialog.exec", fill)
     edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(5))
     edit_ticket_dialog._save()
     update = edit_ticket_dependencies.tickets.update
@@ -1032,9 +1015,9 @@ def test_ticket_email_recipients(monkeypatch, department, to):
     sites, departments, service = Mock(), Mock(), Mock()
     sites.get_metrology_email_by_site_id.return_value = "met@x.test"
     departments.get.return_value = {"DepartmentName": department, "CellLeadCCList": "lead@x.test; MET@x.test"}
-    monkeypatch.setattr(module, "Sites", Mock(return_value=sites))
-    monkeypatch.setattr(module, "Departments", Mock(return_value=departments))
-    monkeypatch.setattr(module, "EmailService", Mock(return_value=service))
+    monkeypatch.setattr("lib.ticket_notifications.Sites", Mock(return_value=sites))
+    monkeypatch.setattr("lib.ticket_notifications.Departments", Mock(return_value=departments))
+    monkeypatch.setattr("lib.ticket_notifications.EmailService", Mock(return_value=service))
     module.send_service_ticket_email(
         "UPDATE_SERVICE_TICKET",
         {"ID": 42, "SiteID": 1, "DepartmentID": 3, "CarbonCopyEmailList": "cc@x.test;met@x.test"},
@@ -1047,13 +1030,11 @@ def test_ticket_email_recipients(monkeypatch, department, to):
 
 def test_edit_ticket_prompts_optional_completion_note(
         edit_ticket_dialog, edit_ticket_dependencies, monkeypatch):
-    from ui.dialogs import edit_service_ticket as module
-
     prompt = Mock()
     prompt.exec.return_value = QDialog.DialogCode.Accepted
     prompt.note.toPlainText.return_value = "  "
     factory = Mock(return_value=prompt)
-    monkeypatch.setattr(module, "TicketTextDialog", factory)
+    monkeypatch.setattr("ui.dialogs.edit_service_ticket.TicketTextDialog", factory)
     edit_ticket_dialog.status_combo.setCurrentIndex(edit_ticket_dialog.status_combo.findData(5))
     edit_ticket_dialog._save()
     factory.assert_called_once_with("Add Completion Note", "Note:", required=False, parent=edit_ticket_dialog)
@@ -1075,12 +1056,10 @@ def test_edit_ticket_cancellation_requires_reason(
 
 def test_ticket_row_double_click_opens_edit_dialog(
         ticket_page, ticket_database, monkeypatch):
-    from ui.pages import service_tickets as module
-
     dialog = Mock()
     dialog.exec.return_value = QDialog.DialogCode.Accepted
     factory = Mock(return_value=dialog)
-    monkeypatch.setattr(module, "EditServiceTicketDialog", factory)
+    monkeypatch.setattr("ui.pages.service_tickets.EditServiceTicketDialog", factory)
     ticket_page.table.item(1, 0).setData(Qt.ItemDataRole.UserRole, 42)
     ticket_page.table.cellDoubleClicked.emit(1, 0)
     factory.assert_called_once_with(42, ticket_page)

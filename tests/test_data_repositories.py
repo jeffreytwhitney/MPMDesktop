@@ -65,7 +65,7 @@ def test_paginated_user_query_compiles_for_sql_server():
 @pytest.mark.parametrize("repository_type", [
     repositories.Departments, repositories.ProgrammingTickets, repositories.Sites,
     repositories.Tasks, repositories.TaskNotes, repositories.TaskTimeEntries,
-    repositories.TaskTypes, repositories.Users,
+    repositories.TaskTypes,
     repositories.ServiceTypes,
 ])
 def test_writes_use_the_named_procedure_and_bound_parameters(repository_type):
@@ -280,7 +280,7 @@ def test_service_ticket_page_filters_sorting_and_clamping():
 
 
 @pytest.mark.parametrize("column", range(12))
-def test_service_ticket_all_sort_columns_compile(column):
+def test_service_ticket_all_sort_columns_compile(column: int):
     engine, connection, _ = fake_engine()
     count = Mock()
     count.scalar_one.return_value = 1
@@ -425,7 +425,7 @@ def test_engine_uses_new_settings_and_disposes_previous_engine(monkeypatch):
 
     monkeypatch.setattr(database, "_engine", None)
     monkeypatch.setattr(database, "_settings", None)
-    monkeypatch.setattr(database, "create_engine", create)
+    monkeypatch.setattr("data.database.create_engine", create)
     for name, value in {
         "DB_SERVER": "server", "DB_NAME": "db", "DB_USER": "user", "DB_PASSWORD": "p@ss",
     }.items():
@@ -435,5 +435,6 @@ def test_engine_uses_new_settings_and_disposes_previous_engine(monkeypatch):
     assert created[0][0].password == "p@ss"
     monkeypatch.setattr(DatabaseConnection, "DB_NAME", "other")
     assert database.get_engine() is not first
-    first.dispose.assert_called_once_with()
+    assert first is created[0][1]
+    created[0][1].dispose.assert_called_once_with()
     assert created[-1][0].database == "other"

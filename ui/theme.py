@@ -1,7 +1,7 @@
 """Application-wide light and dark themes."""
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QComboBox
 
 
@@ -97,6 +97,26 @@ def theme_icon() -> QIcon:
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(QColor("#777777"), 1.5))
     painter.drawEllipse(circle)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def wrench_icon() -> QIcon:
+    """Outline of an open-ended wrench, angled with the jaw at the top right."""
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(16, 16)
+    painter.rotate(45)
+    head = QPainterPath()
+    head.addEllipse(QPointF(0, -8), 8, 8)
+    handle = QPainterPath()
+    handle.addRoundedRect(QRectF(-3.5, -4, 7, 21), 3.5, 3.5)
+    jaw = QPainterPath()
+    jaw.addRect(QRectF(-3, -18, 6, 10))
+    painter.setPen(QPen(QColor("#808080"), 2))
+    painter.drawPath(head.united(handle).subtracted(jaw).simplified())
     painter.end()
     return QIcon(pixmap)
 

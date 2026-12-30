@@ -56,6 +56,18 @@ not mapped because its generator could not be established from the supplied SQL.
 Database errors, empty bodies, unresolved Outlook recipients, and send errors
 are reported to the caller.
 
+## Administration menu
+
+Metrology programmers and calibration technicians (user types 1 and 2) see a
+wrench button below the tabs. Schedules and Probe and Tip Angles are available
+to all of them; the other menu items require an administrator (`IsAdmin = 1`).
+The Users page supports site, user-type, department and inactive-user filters,
+sorting, and pagination. Add a user with **+ Add User**, or double-click a row
+to edit it. Department and user type are read-only when editing. Employee
+numbers and network usernames must be unique across sites, including inactive
+records. Deactivating a user clears both values in the database, as in the
+existing update procedure; the form retains them until saved.
+
 ## Theme and settings
 
 Use the half-light, half-dark circle below the tabs to switch
@@ -74,6 +86,23 @@ The Submitted By filter lists active submitters for the selected site using
 `dbo.qryActiveServiceTicketSubmittors`; its blank option removes the filter.
 The Ticket Type filter lists `dbo.qryActiveServiceTypes`; its blank option
 removes the type filter. Exclude Gaging still applies when a type is selected.
+
+## Programming tasks
+
+The Tasks tab uses `qryTaskList` and `qryTaskSummary` for the selected site,
+with filters, sortable columns and pagination. Its initial sort places currently
+running tasks first, then orders by due date. **Show Completed** switches to
+completed or cancelled tasks; **Exclude Waiting** excludes status ID 3, as in
+the existing task-list procedure. The assignee filter and Exclude Waiting setting
+are saved to `.env` as `MPMD_TASKS_ASSIGNED_TO_DEFAULT` (a user ID, `-1` for
+unassigned, or blank for all) and `MPMD_TASKS_EXCLUDE_WAITING` (`0` or `1`).
+
+Overdue tasks are red; otherwise waiting tasks are blue, started tasks are green,
+and started tasks older than one calendar month are orange. Ticket and part
+number links open placeholder editing forms, and **Add Time** opens a placeholder.
+**Add Note** saves a note directly to `tblTaskNotes` using the active current
+user's employee number; it does not send an email. **1F** opens the part number
+in 1Factory. The database account needs the corresponding table and view permissions.
 
 ## Editing service tickets
 
@@ -195,7 +224,7 @@ database collation and then by ID; nullable names remain `None`.
 take a department ID. These return the same ID/name tuples, with user names in
 the database's `DisplayName` (last name, first name) format.
 
-`add(**values)` and `update(**values)` call the existing stored procedures
+Most `add(**values)` and `update(**values)` methods call the existing stored procedures
 inside a transaction, preserving their validation and side effects. Arguments
 are the procedure's parameter names, including capitalization, and all must be
 supplied even if a value is `None`. The names can be inspected through
@@ -207,6 +236,12 @@ Errors propagate to the caller. Writes without an existing procedure raise
 status and user-type tables are read-only. The original `data.repositories`
 imports remain available. The application does not create or migrate the
 database schema.
+
+User maintenance uses direct table queries and writes instead of stored
+procedures; its database account needs the corresponding table permissions.
+The current account must match an active user with an employee number for
+the update audit field. The `ui\pagination.py` widget provides shared page
+navigation for server-side lists.
 
 The logging level, theme, and site selection are saved to `.env`. Database settings
 can be supplied in an external `db.env` alongside the application or

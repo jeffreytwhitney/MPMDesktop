@@ -40,6 +40,17 @@ tasks = _table("tblTask", """
 task_notes = _table("tblTaskNotes", """
     ID TaskID TaskNote CreatedTimestamp UpdatedTimestamp UpdateUserID IsNoteAutomated
 """)
+task_list = _table("qryTaskList", """
+    ID ProjectID InitiatorEmployeeID TaskName SiteID ProjectDescription DueDate DepartmentName
+    DrawingNumber DateStarted ScheduledDueDate DepartmentID ManualDueDate Status TaskType
+    ProjectName StatusID TaskTypeID AssignedToID AssignedToName InitiatorName SumOfHours
+    IsCompleteOrCancelled JobNumber ManufacturingRev Operation ProjectTicketNumber CreatedTimestamp
+    ScheduledDueDateSort DueDateSort DateStartedSortSort CreatedTimestampSort ProjectNameSearch
+    TaskNameSearch CurrentlyRunning CurrentlyRunningDisplay IsInSchedule
+""")
+task_summary = _table("qryTaskSummary", """
+    SiteID TaskType NotStartedCount StartedCount WaitingCount NotScheduledCount UnassignedCount TotalByType
+""")
 task_time_entries = _table("tblTaskTimeEntry", """
     ID AssignedToID EntryDate TaskID Hours CreatedTimestamp UpdatedTimestamp UpdateUserID
 """)

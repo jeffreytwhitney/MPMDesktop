@@ -6,10 +6,12 @@ from datetime import datetime
 from enum import IntEnum
 from typing import Any, Mapping
 
-from sqlalchemy import select
+import re
+
+from sqlalchemy import case, func, or_, select, text
 
 from data import schema
-from data.base import ListableRepository, NameOption, PaginatedList, _procedure
+from data.base import ListableRepository, NameOption, Page, PaginatedList
 from data.user_types import UserTypes
 
 
@@ -30,16 +32,134 @@ class UserEmailOption:
 
 class Users(ListableRepository):
     table = schema.users
-    add_procedure = _procedure("spUSER_AddNew",
-        "site_id first_name last_name user_type_id department_id employee_number email "
-        "network_username is_admin update_user_employee_number")
-    update_procedure = _procedure("spUSER_Update",
-        "user_id is_active first_name last_name employee_number email network_username "
-        "is_admin update_user_employee_number", returns_id=False)
+
+    # noinspection PyMethodOverriding
+    def add(self, *, site_id: int, first_name: str, last_name: str, user_type_id: int,
+            department_id: int, employee_number: str, email: str, network_username: str,
+            is_admin: int, update_user_employee_number: str) -> int:
+        values = self._validated_values(first_name, last_name, employee_number, email,
+                                        network_username, is_admin, update_user_employee_number)
+        values.update(site_id=site_id, user_type_id=user_type_id, department_id=department_id)
+        with self.engine.begin() as connection:
+            self._check_duplicates(connection, values, None)
+            for table, condition, message in (
+                (schema.sites, schema.sites.c.ID == site_id, "Invalid site."),
+                (schema.departments, (schema.departments.c.ID == department_id) &
+                 (schema.departments.c.SiteID == site_id), "Invalid department for this site."),
+                (schema.user_types, schema.user_types.c.ID == user_type_id, "Invalid user type."),
+            ):
+                if connection.execute(select(table.c.ID).where(condition)).first() is None:
+                    raise ValueError(message)
+            result = connection.execute(text("""
+                SET NOCOUNT ON;
+                INSERT INTO dbo.tblUser
+                    (SiteID, FName, LName, UserTypeID, DepartmentID, EmployeeNumber,
+                     EMailAddress, NetworkUserName, IsAdmin, IsActive, UpdateUserID)
+                VALUES (:site_id, :first_name, :last_name, :user_type_id, :department_id,
+                    :employee_number, :email, :network_username, :is_admin, 1,
+                    :update_user_employee_number);
+                SELECT CAST(SCOPE_IDENTITY() AS int);
+            """), values).scalar_one()
+            if result is None:
+                raise ValueError("User insert did not return an ID.")
+            return int(result)
+
+    # noinspection PyMethodOverriding
+    def update(self, *, user_id: int, is_active: int, first_name: str, last_name: str,
+               employee_number: str, email: str, network_username: str, is_admin: int,
+               update_user_employee_number: str) -> None:
+        values = self._validated_values(first_name, last_name, employee_number, email,
+                                        network_username, is_admin, update_user_employee_number)
+        if is_active not in (0, 1):
+            raise ValueError("Invalid active status.")
+        values.update(user_id=user_id, is_active=is_active)
+        with self.engine.begin() as connection:
+            self._check_duplicates(connection, values, user_id)
+            result = connection.execute(
+                self.table.update().where(self.table.c.ID == user_id).values(
+                    IsActive=is_active, FName=values["first_name"], LName=values["last_name"],
+                    EmployeeNumber=values["employee_number"] if is_active else None,
+                    EMailAddress=values["email"],
+                    NetworkUserName=values["network_username"] if is_active else None,
+                    IsAdmin=is_admin if is_active else self.table.c.IsAdmin,
+                    UpdateUserID=values["update_user_employee_number"],
+                )
+            )
+            if result.rowcount != 1:
+                raise ValueError("User no longer exists.")
+
+    @staticmethod
+    def _validated_values(first_name, last_name, employee_number, email, network_username,
+                          is_admin, update_user_employee_number):
+        values = {
+            "first_name": first_name, "last_name": last_name, "employee_number": employee_number,
+            "email": email, "network_username": network_username,
+            "update_user_employee_number": update_user_employee_number,
+        }
+        for key, value in values.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key.replace('_', ' ').capitalize()} is required.")
+            values[key] = value.strip()
+        if len(values["employee_number"]) > 10 or len(values["update_user_employee_number"]) > 10:
+            raise ValueError("Employee number must be at most 10 characters.")
+        if any(len(values[key]) > 255 for key in ("first_name", "last_name", "email", "network_username")):
+            raise ValueError("A field exceeds 255 characters.")
+        if not re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", values["email"]):
+            raise ValueError("Invalid email address.")
+        if is_admin not in (0, 1):
+            raise ValueError("Invalid administrator status.")
+        values["network_username"] = values["network_username"].upper()
+        values["is_admin"] = is_admin
+        return values
+
+    def _check_duplicates(self, connection, values, user_id):
+        table = self.table
+        employee_match = func.upper(func.trim(table.c.EmployeeNumber)) == values["employee_number"].upper()
+        username_match = func.upper(func.trim(table.c.NetworkUserName)) == values["network_username"]
+        statement = (select(case((employee_match, 1), else_=0), case((username_match, 1), else_=0))
+                     .where(or_(employee_match, username_match))
+                     .with_hint(table, "WITH (TABLOCKX, HOLDLOCK)", dialect_name="mssql"))
+        if user_id is not None:
+            statement = statement.where(table.c.ID != user_id)
+        for employee, username in connection.execute(statement):
+            if employee:
+                raise ValueError("Employee Number is already in use.")
+            if username:
+                raise ValueError("Network Username is already in use.")
 
 
 class UserList(PaginatedList):
     table = schema.users
+
+    def maintenance_page(self, *, site_id: int, include_inactive: bool = False,
+                         user_type_id: int | None = None, department_id: int | None = None,
+                         sort_column: int = 0, descending: bool = False,
+                         page: int = 1, page_size: int = 25) -> Page:
+        users, types, departments = self.table, schema.user_types, schema.departments
+        columns = (users.c.DisplayName, types.c.UserType, departments.c.DepartmentName,
+                   users.c.IsActive, users.c.IsAdmin)
+        if page < 1 or page_size < 1 or not 0 <= sort_column < len(columns):
+            raise ValueError("Invalid pagination or sort column.")
+        source = (users.outerjoin(types, users.c.UserTypeID == types.c.ID)
+                  .outerjoin(departments, users.c.DepartmentID == departments.c.ID))
+        conditions = [users.c.SiteID == site_id]
+        if not include_inactive:
+            conditions.append(users.c.IsActive == 1)
+        if user_type_id is not None:
+            conditions.append(users.c.UserTypeID == user_type_id)
+        if department_id is not None:
+            conditions.append(users.c.DepartmentID == department_id)
+        sort = columns[sort_column].desc() if descending else columns[sort_column].asc()
+        with self.engine.connect() as connection:
+            count = connection.execute(select(func.count()).select_from(source).where(*conditions)).scalar_one()
+            total_pages = max(1, (count + page_size - 1) // page_size)
+            page = min(page, total_pages)
+            statement = (select(users.c.ID, users.c.DisplayName, types.c.UserType,
+                                departments.c.DepartmentName, users.c.IsActive, users.c.IsAdmin)
+                         .select_from(source).where(*conditions).order_by(sort, users.c.ID.asc())
+                         .offset((page - 1) * page_size).limit(page_size))
+            records = [row._asdict() for row in connection.execute(statement)]
+        return Page(records, count, page, total_pages)
 
     def get_active_email_users(self) -> list[UserEmailOption]:
         statement = (
