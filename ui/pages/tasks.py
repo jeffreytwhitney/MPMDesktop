@@ -6,10 +6,10 @@ from datetime import date, datetime
 from html import escape
 from urllib.parse import urlencode
 
-from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -24,6 +24,7 @@ from ui.dialogs.programming_tasks import (
     AddProgrammingNoteDialog, AddProgrammingTimeDialog, EditProgrammingTaskDialog,
     EditProgrammingTicketDialog,
 )
+from ui.filter_line_edit import FilterLineEdit
 from ui.pagination import PaginationWidget
 
 
@@ -41,6 +42,8 @@ def _clock_icon() -> QIcon:
 
 
 def task_color(record: dict, today: date | None = None) -> str | None:
+    if record.get("IsCompleteOrCancelled") == 1:
+        return "#505050"
     today = today or date.today()
 
     def as_date(value):
@@ -62,12 +65,40 @@ def task_color(record: dict, today: date | None = None) -> str | None:
     return None
 
 
+class TaskHeader(QHeaderView):
+    ACTION_WIDTH = 40
+    PREFERRED_WIDTHS = (80, 205, 195, 60, 55, 65, 110, 65, 160, 140,
+                        100, 78, 78, 78, 55, 65, 110, 140, 78)
+
+    def __init__(self, parent: QTableWidget) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.setMinimumSectionSize(20)
+        self.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.setFixedHeight(2 * self.fontMetrics().lineSpacing() + 8)
+
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
+        super().resizeEvent(event)
+        if self.count() != len(self.PREFERRED_WIDTHS) + 3:
+            return
+        minimum = self.minimumSectionSize()
+        available = max(0, self.viewport().width() - 3 * self.ACTION_WIDTH
+                        - len(self.PREFERRED_WIDTHS) * minimum)
+        weights = [width - minimum for width in self.PREFERRED_WIDTHS]
+        total = sum(weights)
+        sizes = [minimum + available * weight // total for weight in weights]
+        for index in range(available - sum(size - minimum for size in sizes)):
+            sizes[index] += 1
+        for column, width in enumerate((self.ACTION_WIDTH,) * 3 + tuple(sizes)):
+            self.resizeSection(column, width)
+
+
 class TasksPage(QWidget):
+    SUMMARY_TOTAL_BACKGROUND = "#707070"
     HEADERS = (
-        "Add Note", "Add Time", "1F", "Ticket Nbr", "Ticket Name", "Part Number",
-        "Cur Run", "Rev", "Op Num", "Status", "In Sched", "Task Type", "Assigned To",
-        "Job Nbr", "Date Started", "Due Date", "Sched Due Date", "Man Dt", "Total Hrs",
-        "Department", "Submitter", "Create Date",
+        "Add\nNote", "Add\nTime", "1F", "Ticket\nNbr", "Ticket\nName", "Part\nNumber",
+        "Cur\nRun", "Rev", "Op\nNum", "Status", "In\nSched", "Task\nType", "Assigned\nTo",
+        "Job\nNbr", "Date\nStarted", "Due\nDate", "Sched\nDue Date", "Man\nDt", "Total\nHrs",
+        "Department", "Submitter", "Create\nDate",
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -106,6 +137,7 @@ class TasksPage(QWidget):
                          self.exclude_waiting, self.exclude_same_date):
             filters.addWidget(checkbox)
         top.addLayout(filters)
+        top.setAlignment(filters, Qt.AlignmentFlag.AlignTop)
         top.addStretch()
         self.summary = QTableWidget(0, 7)
         self.summary.setHorizontalHeaderLabels(["TaskType", "NST", "ST", "Wait", "NSch", "TOTAL", "UnAsn"])
@@ -116,7 +148,7 @@ class TasksPage(QWidget):
         self.summary.verticalHeader().setDefaultSectionSize(20)
         self.summary.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.summary.setFixedWidth(370)
-        self.summary.horizontalHeaderItem(5).setBackground(QColor("#505050"))
+        self.summary.horizontalHeaderItem(5).setBackground(QColor(self.SUMMARY_TOTAL_BACKGROUND))
         self.summary.horizontalHeaderItem(5).setForeground(QColor("#ffffff"))
         self._resize_summary()
         top.addWidget(self.summary)
@@ -124,8 +156,9 @@ class TasksPage(QWidget):
 
         self.table = QTableWidget(1, len(self.HEADERS))
         self.table.setHorizontalHeaderLabels(self.HEADERS)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        for column, title in enumerate(self.HEADERS):
+            self.table.horizontalHeaderItem(column).setToolTip(title.replace("\n", " "))
+        self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
@@ -138,16 +171,15 @@ class TasksPage(QWidget):
             _clock_icon(),
             self.style().standardIcon(QStyle.StandardPixmap.SP_FileLinkIcon),
         )
-        header = self.table.horizontalHeader()
+        header = TaskHeader(self.table)
+        self.table.setHorizontalHeader(header)
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.setSortIndicator(15, Qt.SortOrder.AscendingOrder)
         header.sectionClicked.connect(self._sort_changed)
-        widths = [70, 70, 40, 100, 180, 160, 70, 55, 65, 110, 75, 120,
-                  140, 100, 100, 100, 100, 65, 75, 110, 140, 100]
-        for column, width in enumerate(widths):
-            self.table.setColumnWidth(column, width)
-        self.ticket_number_filter, self.ticket_name_filter, self.part_number_filter = QLineEdit(), QLineEdit(), QLineEdit()
+        self.ticket_number_filter = FilterLineEdit()
+        self.ticket_name_filter = FilterLineEdit()
+        self.part_number_filter = FilterLineEdit()
         for column, field in ((3, self.ticket_number_filter), (4, self.ticket_name_filter),
                               (5, self.part_number_filter)):
             field.setPlaceholderText("Filter...")
@@ -170,6 +202,27 @@ class TasksPage(QWidget):
         self.pagination.page_requested.connect(self.go_to_page)
         self.pagination.page_size_combo.currentTextChanged.connect(self._page_size_changed)
         layout.addWidget(self.pagination)
+
+    def changeEvent(self, event: QEvent | None) -> None:
+        super().changeEvent(event)
+        if event is None or event.type() != QEvent.Type.PaletteChange or not hasattr(self, "table"):
+            return
+        color = self._completed_color()
+        for row in range(1, self.table.rowCount()):
+            first = self.table.item(row, 3)
+            if first is None or not first.data(Qt.ItemDataRole.UserRole):
+                continue
+            for column in range(3, self.table.columnCount()):
+                item = self.table.item(row, column)
+                if item is not None:
+                    item.setForeground(QColor(color))
+                    link = self.table.cellWidget(row, column)
+                    if isinstance(link, QLabel):
+                        link.setText(f'<a href="open" style="color: {color}">{escape(item.toolTip())}</a>')
+
+    def _completed_color(self) -> str:
+        base = self.palette().color(QPalette.ColorRole.Base)
+        return "#b5b5b5" if base.lightness() < 128 else "#505050"
 
     def _load_options(self, site_id):
         if not self._options_loaded:
@@ -296,7 +349,7 @@ class TasksPage(QWidget):
                 value = record.get(field)
                 item = QTableWidgetItem("" if value is None else str(value))
                 if column == 5 or record.get("TaskType") == "TOTAL":
-                    item.setBackground(QColor("#505050"))
+                    item.setBackground(QColor(self.SUMMARY_TOTAL_BACKGROUND))
                     item.setForeground(QColor("#ffffff"))
                 self.summary.setItem(row, column, item)
         self._resize_summary()
@@ -311,6 +364,9 @@ class TasksPage(QWidget):
         self.table.setRowCount(len(records) + 1)
         for row, record in enumerate(records, 1):
             color = task_color(record)
+            completed = record.get("IsCompleteOrCancelled") == 1
+            if completed:
+                color = self._completed_color()
             task_id, ticket_id = record.get("ID"), record.get("ProjectID")
             for column, title, action in (
                 (0, "Add Note", lambda checked=False, task=task_id: self._open_dialog(AddProgrammingNoteDialog, task)),
@@ -339,6 +395,8 @@ class TasksPage(QWidget):
                 text = "" if value is None else str(value)
                 has_link = column in (3, 4, 5) and bool(text)
                 item = QTableWidgetItem("" if has_link else text)
+                if column == 3 and completed:
+                    item.setData(Qt.ItemDataRole.UserRole, True)
                 if color:
                     item.setForeground(QColor(color))
                 item.setToolTip(text)

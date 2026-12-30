@@ -2,7 +2,7 @@
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QComboBox
+from PyQt6.QtWidgets import QApplication, QComboBox, QProxyStyle, QStyle, QStyleOption, QWidget
 
 
 def _palette(
@@ -142,10 +142,30 @@ def refresh_icon() -> QIcon:
     return QIcon(pixmap)
 
 
+class _CheckboxOutlineStyle(QProxyStyle):
+    def __init__(self) -> None:
+        super().__init__("Fusion")
+
+    def drawPrimitive(
+        self, element: QStyle.PrimitiveElement, option: QStyleOption | None,
+        painter: QPainter | None, widget: QWidget | None = None,
+    ) -> None:
+        super().drawPrimitive(element, option, painter, widget)
+        if (element != QStyle.PrimitiveElement.PE_IndicatorCheckBox or option is None
+                or painter is None or option.palette.color(QPalette.ColorRole.Window).lightness() < 128):
+            return
+        enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
+        painter.save()
+        painter.setPen(QPen(QColor("#5c626a" if enabled else "#9da2a9"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+        painter.restore()
+
+
 class ThemeController:
     def __init__(self, app: QApplication, *, is_dark: bool = False):
         self.app = app
-        self.app.setStyle("Fusion")
+        self.app.setStyle(_CheckboxOutlineStyle())
         self.light_palette = _palette(_LIGHT_COLORS, "#696e74", "#dde0e4")
         self.dark_palette = _palette(_DARK_COLORS, "#a3a3a3", "#404040")
         self.set_dark(is_dark)
@@ -157,11 +177,7 @@ class ThemeController:
         self.is_dark = is_dark
         palette = self.dark_palette if self.is_dark else self.light_palette
         self.app.setPalette(palette)
-        checkbox_palette = QPalette(palette)
-        if not self.is_dark:
-            # Fusion derives the native checkbox outline from the Window color.
-            checkbox_palette.setColor(QPalette.ColorRole.Window, QColor("#9099a3"))
-        self.app.setPalette(checkbox_palette, "QCheckBox")
+        self.app.setPalette(palette, "QCheckBox")
         self.app.setStyleSheet(_read_only_style(palette))
         for widget in self.app.allWidgets():
             if isinstance(widget, QComboBox):

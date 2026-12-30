@@ -8,7 +8,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QHeaderView,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QStyle,
@@ -20,6 +19,7 @@ from PyQt6.QtWidgets import (
 
 from ui.dialogs.add_service_ticket import AddServiceTicketDialog
 from ui.dialogs.edit_service_ticket import EditServiceTicketDialog
+from ui.filter_line_edit import FilterLineEdit
 from ui.pagination import PaginationWidget
 from data.departments import DepartmentList
 from data.service_tickets import ServiceTicketList
@@ -29,14 +29,12 @@ from lib.utilities import get_site_id
 
 
 class FittingHeader(QHeaderView):
-    """Keep interactive columns within the available table width."""
+    """Keep fixed columns within the available table width."""
 
     def __init__(self, parent: QTableWidget) -> None:
         super().__init__(Qt.Orientation.Horizontal, parent)
-        self._adjusting = False
         self.setMinimumSectionSize(20)
-        self.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.sectionResized.connect(self._section_resized)
+        self.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
 
     def fit_columns(self, preferred_widths: list[int] | None = None) -> None:
         count = self.count()
@@ -55,41 +53,12 @@ class FittingHeader(QHeaderView):
         for i in range(width - sum(sizes)):
             sizes[i % count] += 1
 
-        self._adjusting = True
-        try:
-            for i, size in enumerate(sizes):
-                self.resizeSection(i, size)
-        finally:
-            self._adjusting = False
+        for i, size in enumerate(sizes):
+            self.resizeSection(i, size)
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         self.fit_columns()
-
-    def _section_resized(self, index: int, old_size: int, new_size: int) -> None:
-        if self._adjusting or self.count() < 2:
-            return
-
-        # The neighboring columns give up (or receive) the changed width.
-        others = list(range(index + 1, self.count())) + list(range(index - 1, -1, -1))
-        difference = new_size - old_size
-        self._adjusting = True
-        try:
-            if difference > 0:
-                remaining = difference
-                for other in others:
-                    available = self.sectionSize(other) - self.minimumSectionSize()
-                    taken = min(remaining, available)
-                    self.resizeSection(other, self.sectionSize(other) - taken)
-                    remaining -= taken
-                    if not remaining:
-                        break
-                if remaining:
-                    self.resizeSection(index, new_size - remaining)
-            elif difference < 0:
-                self.resizeSection(others[0], self.sectionSize(others[0]) - difference)
-        finally:
-            self._adjusting = False
 
 
 class ServiceTicketsPage(QWidget):
@@ -169,8 +138,8 @@ class ServiceTicketsPage(QWidget):
         header.sectionClicked.connect(self._sort_changed)
 
         self.table.setRowCount(1)
-        self.ticket_number_filter = QLineEdit()
-        self.ticket_name_filter = QLineEdit()
+        self.ticket_number_filter = FilterLineEdit()
+        self.ticket_name_filter = FilterLineEdit()
         for column, field in enumerate((self.ticket_number_filter, self.ticket_name_filter)):
             field.setPlaceholderText("Filter...")
             field.setStyleSheet("QLineEdit { background-color: goldenrod; color: black; }")

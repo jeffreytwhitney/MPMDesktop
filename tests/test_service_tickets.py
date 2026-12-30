@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QDate, QPoint, Qt
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton, QToolButton
+from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLineEdit, QPushButton, QToolButton
 
 from data.base import NameOption
 from data.users import UserEmailOption
@@ -579,6 +579,28 @@ def test_clearing_filter_removes_predicate(qtbot, ticket_page, ticket_database):
     assert ticket_database.queries[-1]["ticket_name"] == ""
 
 
+@pytest.mark.parametrize(("field_name", "query_name"), [
+    ("ticket_number_filter", "ticket_number"),
+    ("ticket_name_filter", "ticket_name"),
+])
+def test_filter_double_click_clears_and_refreshes(qtbot, ticket_page, ticket_database, field_name, query_name):
+    field = getattr(ticket_page, field_name)
+    other_name = "ticket_name" if query_name == "ticket_number" else "ticket_number"
+    other_field = getattr(ticket_page, f"{other_name}_filter")
+    other_field.setText("keep")
+    field.setText("test")
+    ticket_page.refresh_data()
+    assert ticket_database.queries[-1][query_name] == "test"
+    ticket_page.go_to_page(2)
+    qtbot.mouseDClick(field, Qt.MouseButton.LeftButton)
+    assert field.text() == ""
+    assert other_field.text() == "keep"
+    assert ticket_page.current_page == 1
+    qtbot.waitUntil(lambda: ticket_database.queries[-1][query_name] == "", timeout=1500)
+    assert ticket_database.queries[-1]["page"] == 1
+    assert ticket_database.queries[-1][other_name] == "keep"
+
+
 def test_exclude_gaging_refreshes_and_resets_page(ticket_page, ticket_database):
     page = ticket_page
     assert page.exclude_gaging_checkbox.text() == "Exclude Gaging"
@@ -1106,13 +1128,17 @@ def test_display_fallbacks_dates_and_uniform_row_heights(ticket_page, qtbot):
     assert table.item(1, 1).toolTip() == "Long name " * 100
 
 
-def test_column_resizing_stays_in_viewport(ticket_page, qtbot):
+def test_columns_cannot_be_manually_resized_and_fit_viewport(ticket_page, qtbot):
     table = ticket_page.table
     header = table.horizontalHeader()
     qtbot.wait(20)
+    assert all(header.sectionResizeMode(i) == QHeaderView.ResizeMode.Fixed for i in range(header.count()))
     before = header.sectionSize(0)
-    header.resizeSection(0, before + 20)
-    assert header.sectionSize(0) == before + 20
+    boundary = header.sectionViewportPosition(0) + before
+    qtbot.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(boundary - 1, header.height() // 2))
+    qtbot.mouseMove(header.viewport(), QPoint(boundary + 20, header.height() // 2))
+    qtbot.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(boundary + 20, header.height() // 2))
+    assert header.sectionSize(0) == before
     assert sum(header.sectionSize(i) for i in range(header.count())) <= table.viewport().width()
     ticket_page.resize(800, 650)
     qtbot.wait(20)

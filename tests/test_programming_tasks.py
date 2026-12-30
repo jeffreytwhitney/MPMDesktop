@@ -4,7 +4,9 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtWidgets import QLabel
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import QHeaderView, QLabel
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import mssql
 
@@ -116,6 +118,10 @@ def test_task_query_compiles_parameterized_for_sql_server():
 
 
 @pytest.mark.parametrize(("record", "expected"), [
+    ({"IsCompleteOrCancelled": 1, "Status": "Completed", "DueDateValue": date(2026, 3, 30)}, "#505050"),
+    ({"IsCompleteOrCancelled": 1, "Status": "Cancelled", "StatusID": 3,
+      "DueDateValue": date(2026, 3, 30)}, "#505050"),
+    ({"IsCompleteOrCancelled": 0, "DueDateValue": date(2026, 3, 30)}, "#e02020"),
     ({"DueDateValue": date(2026, 3, 30), "StatusID": 3}, "#e02020"),
     ({"DueDateValue": date(2026, 3, 31), "StatusID": 3, "DateStartedValue": date(2026, 1, 1)}, "#1671d9"),
     ({"StatusID": 2, "DateStartedValue": date(2026, 2, 27)}, "#d16b00"),
@@ -244,6 +250,146 @@ def test_task_page_size_selection_resets_page_and_refreshes(qtbot, page_data):
     assert page_data.queries[-1]["page"] == 1
 
 
+@pytest.mark.parametrize(("field_name", "query_name"), [
+    ("ticket_number_filter", "ticket_number"),
+    ("ticket_name_filter", "ticket_name"),
+    ("part_number_filter", "part_number"),
+])
+def test_task_filter_double_click_clears_and_refreshes(qtbot, page_data, field_name, query_name):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(1880, 850)
+    page.show()
+    page.reload()
+    field = getattr(page, field_name)
+    other_name = "ticket_name" if query_name == "ticket_number" else "ticket_number"
+    other_field = getattr(page, f"{other_name}_filter")
+    other_field.setText("keep")
+    field.setText("test")
+    page.refresh_data()
+    assert page_data.queries[-1][query_name] == "test"
+    page.go_to_page(2)
+    qtbot.mouseDClick(field, Qt.MouseButton.LeftButton)
+    assert field.text() == ""
+    assert other_field.text() == "keep"
+    assert page.current_page == 1
+    qtbot.waitUntil(lambda: page_data.queries[-1][query_name] == "", timeout=1500)
+    assert page_data.queries[-1]["page"] == 1
+    assert page_data.queries[-1][other_name] == "keep"
+
+
+def test_completed_tasks_remain_readable_without_row_selection(qtbot, page_data, monkeypatch):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(1880, 850)
+    page.show()
+    page._populate_table([{
+        "ID": 50, "ProjectID": 60, "ProjectTicketNumber": "P-60",
+        "ProjectName": "Project", "TaskName": "Part", "Status": "Completed",
+        "IsCompleteOrCancelled": 1, "DueDateValue": date(2020, 1, 1),
+    }])
+    qtbot.waitExposed(page)
+    item = page.table.item(1, 9)
+    link = page.table.cellWidget(1, 3)
+    assert item.foreground().color().name() == "#505050"
+    assert 'color: #505050' in link.text()
+    qtbot.mouseClick(page.table.viewport(), Qt.MouseButton.LeftButton, pos=page.table.visualItemRect(item).center())
+    assert not page.table.selectedIndexes()
+
+    palette = QPalette(page.palette())
+    palette.setColor(QPalette.ColorRole.Base, QColor("#1c1c1c"))
+    page.setPalette(palette)
+    assert item.foreground().color().name() == "#b5b5b5"
+    assert 'color: #b5b5b5' in link.text()
+    opened = []
+    monkeypatch.setattr(page, "_open_dialog", lambda dialog, identifier: opened.append((dialog, identifier)))
+    link.linkActivated.emit("open")
+    assert opened == [(task_ui.EditProgrammingTicketDialog, 60)]
+    palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+    page.setPalette(palette)
+    assert item.foreground().color().name() == "#505050"
+    assert 'color: #505050' in link.text()
+
+
+def test_task_filter_checkboxes_stay_compact(qtbot, page_data):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(1880, 850)
+    page._populate_summary([{"TaskType": str(i)} for i in range(6)])
+    page.show()
+    qtbot.waitExposed(page)
+    checkboxes = [page.include_not_scheduled, page.show_completed, page.exclude_waiting, page.exclude_same_date]
+    for previous, current in zip(checkboxes, checkboxes[1:]):
+        assert current.geometry().top() - previous.geometry().bottom() - 1 <= 8
+
+
+def test_task_cell_text_and_column_widths(qtbot, page_data):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(1880, 850)
+    page.show()
+    page.reload()
+    qtbot.waitExposed(page)
+    table = page.table
+
+    assert table.item(1, 9).data(Qt.ItemDataRole.FontRole) is None
+    for column in (3, 4, 5):
+        assert table.cellWidget(1, column).font() == table.font()
+    assert table.horizontalHeader().font().pointSizeF() == table.font().pointSizeF()
+    assert table.columnWidth(3) < 80
+    assert table.columnWidth(4) > 165
+    assert table.columnWidth(5) > 150
+    assert table.columnWidth(11) > 135
+    assert table.columnWidth(6) < 60
+    assert table.columnWidth(10) < 65
+    assert table.columnWidth(18) < 65
+    assert all(table.columnWidth(column) < 80 for column in (14, 15, 16, 21))
+    assert table.columnWidth(17) < 58
+
+
+@pytest.mark.parametrize("width", [1280, 1440, 1880])
+def test_task_columns_fit_and_headers_are_fixed(qtbot, page_data, width):
+    page = task_ui.TasksPage()
+    qtbot.addWidget(page)
+    page.resize(width, 850)
+    page.show()
+    page.reload()
+    qtbot.waitExposed(page)
+    header = page.table.horizontalHeader()
+
+    def assert_columns_fit():
+        assert [header.sectionSize(i) for i in range(3)] == [40, 40, 40]
+        assert all(header.sectionResizeMode(i) == QHeaderView.ResizeMode.Fixed
+                   for i in range(header.count()))
+        assert sum(header.sectionSize(i) for i in range(header.count())) == page.table.viewport().width()
+        assert page.table.horizontalScrollBar().maximum() == 0
+
+    assert_columns_fit()
+    assert page.table.horizontalHeaderItem(0).text() == "Add\nNote"
+    assert page.table.horizontalHeaderItem(1).text() == "Add\nTime"
+    assert page.table.horizontalHeaderItem(16).toolTip() == "Sched Due Date"
+    assert header.height() >= 2 * header.fontMetrics().lineSpacing()
+
+    boundary = header.sectionViewportPosition(3) + header.sectionSize(3)
+    original_width = header.sectionSize(3)
+    qtbot.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(boundary - 1, header.height() // 2))
+    qtbot.mouseMove(header.viewport(), QPoint(boundary + 30, header.height() // 2))
+    qtbot.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(boundary + 30, header.height() // 2))
+    assert header.sectionSize(3) == original_width
+
+    page._populate_table([{"ID": number} for number in range(50)])
+    qtbot.waitUntil(lambda: page.table.verticalScrollBar().maximum() > 0)
+    assert_columns_fit()
+    page.resize(width - 100, 850)
+    qtbot.waitUntil(lambda: sum(header.sectionSize(i) for i in range(header.count()))
+                    == page.table.viewport().width())
+    assert_columns_fit()
+    qtbot.mouseClick(header.viewport(), Qt.MouseButton.LeftButton,
+                     pos=QPoint(header.sectionViewportPosition(4) + header.sectionSize(4) // 2,
+                                header.height() // 2))
+    assert page.sort_column == 4
+
+
 def test_compact_task_grid_and_summary(qtbot, page_data):
     page = task_ui.TasksPage()
     qtbot.addWidget(page)
@@ -266,11 +412,11 @@ def test_compact_task_grid_and_summary(qtbot, page_data):
     assert page.summary.width() < 500
     assert page.summary.viewport().height() == sum(page.summary.rowHeight(i) for i in range(6))
     for row in range(6):
-        assert page.summary.item(row, 5).background().color().name() == "#505050"
+        assert page.summary.item(row, 5).background().color().name() == "#707070"
     for column in range(7):
-        assert page.summary.item(5, column).background().color().name() == "#505050"
+        assert page.summary.item(5, column).background().color().name() == "#707070"
         assert page.summary.item(5, column).foreground().color().name() == "#ffffff"
-    assert page.summary.horizontalHeaderItem(5).background().color().name() == "#505050"
+    assert page.summary.horizontalHeaderItem(5).background().color().name() == "#707070"
     for column in (0, 1, 2):
         button = page.table.cellWidget(1, column)
         assert not button.icon().isNull()

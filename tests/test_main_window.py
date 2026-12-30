@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtGui import QColor, QPalette
-from PyQt6.QtWidgets import QDialog, QStyle, QStyleOptionButton
+from PyQt6.QtWidgets import QCheckBox, QDialog, QProxyStyle, QStyle, QStyleOptionButton
 
 from ui import main_window
 from ui.theme import ThemeController
@@ -243,7 +243,8 @@ def test_theme_starts_light_with_a_dark_system_palette(qapp):
     assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f6f7f9"
     assert qapp.palette().color(QPalette.ColorRole.Base).name() == "#ffffff"
     qapp.setStyleSheet("")  # A stylesheet wraps the base style and hides its name.
-    assert qapp.style().objectName().lower() == "fusion"
+    assert isinstance(qapp.style(), QProxyStyle)
+    assert qapp.style().baseStyle().objectName().lower() == "fusion"
 
 
 def test_theme_text_colors_have_readable_contrast(qapp):
@@ -332,22 +333,46 @@ def test_filter_dropdown_lists_follow_theme(window, qapp):
             dropdown.hidePopup()
 
 
-def test_light_checkbox_border_is_dark_without_changing_indicator_size(window, qapp):
+def test_light_checkbox_border_is_dark_without_changing_indicator_size(window, qapp, qtbot):
     widget, _ = window
-    checkbox = widget.service_tickets_page.show_completed_checkbox
-    option = QStyleOptionButton()
-    option.initFrom(checkbox)
-    rect = checkbox.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, checkbox)
+    checkbox = QCheckBox("Example")
+    qtbot.addWidget(checkbox)
+    checkbox.show()
+    qtbot.waitExposed(checkbox)
+
+    def indicator(control):
+        option = QStyleOptionButton()
+        option.initFrom(control)
+        rect = control.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, control)
+        image = control.grab().toImage()
+        return rect, image
+
+    existing = widget.service_tickets_page.show_completed_checkbox
+    existing_rect, existing_image = indicator(existing)
+    assert existing_image.pixelColor(existing_rect.left(), existing_rect.center().y()).name() == "#5c626a"
+    rect, unchecked = indicator(checkbox)
+    assert unchecked.pixelColor(rect.left(), rect.center().y()).name() == "#5c626a"
+    checkbox.setChecked(True)
     qapp.processEvents()
-    image = checkbox.grab().toImage()
-    border = image.pixelColor(rect.left(), rect.center().y())
-    assert max(border.red(), border.green(), border.blue()) < 150
+    _, checked = indicator(checkbox)
+    assert checked.pixelColor(rect.left(), rect.center().y()).name() == "#5c626a"
+    assert any(unchecked.pixelColor(x, y) != checked.pixelColor(x, y)
+               for x in range(rect.left() + 2, rect.right() - 1)
+               for y in range(rect.top() + 2, rect.bottom() - 1))
+    checkbox.setEnabled(False)
+    _, disabled = indicator(checkbox)
+    assert disabled.pixelColor(rect.left(), rect.center().y()).name() == "#9da2a9"
+    checkbox.setEnabled(True)
     widget.theme.set_dark(True)
     qapp.processEvents()
-    option.initFrom(checkbox)
-    dark_rect = checkbox.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, checkbox)
+    dark_rect, dark_image = indicator(checkbox)
     assert dark_rect.size() == rect.size()
     assert checkbox.palette().color(QPalette.ColorRole.Window).name() == "#252525"
+    assert dark_image.pixelColor(dark_rect.left(), dark_rect.center().y()).name() != "#5c626a"
+    widget.theme.set_dark(False)
+    qapp.processEvents()
+    _, light_image = indicator(checkbox)
+    assert light_image.pixelColor(rect.left(), rect.center().y()).name() == "#5c626a"
 
 
 def test_theme_save_failure_keeps_current_palette(window, monkeypatch, caplog):
